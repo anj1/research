@@ -58,7 +58,8 @@
     if (!toggle) return;
 
     var nextTheme = theme === "dark" ? "light" : "dark";
-    toggle.textContent = "/" + nextTheme;
+    var icon = nextTheme === "light" ? "☀️ " : "☾ "
+    toggle.textContent = "/" + icon + nextTheme + " theme";
     toggle.setAttribute("aria-label", "Switch to " + nextTheme + " theme");
     toggle.setAttribute("title", "Switch to " + nextTheme + " theme");
     toggle.setAttribute("aria-pressed", theme === "dark" ? "true" : "false");
