@@ -1,12 +1,12 @@
 +++
 title = 'Running XCSoar on the Kobo Clara Colour'
-date = 2026-07-05T18:17:32+12:00
-draft = true
+date = 2026-08-09T06:08:05+12:00
+draft = false
 +++
 
-For years e-readers have had a mini cult following among glider pilots because e-ink handles direct sunlight vastly better than any traditional smartphone or tablet screen. However, navigating airspace and interpreting terrain on a monochrome display, while it can work, has it limits. When the [Kobo Clara Colour](https://gl.kobobooks.com/products/kobo-clara-colour) came out, it looked like the ultimate hardware platform for a sunlight-readable flight computer running [XCSoar](https://xcsoar.org/). It had the readability of e-ink but with the color contrast needed to clearly separate airspaces and flight paths.
+I've always preferred using e-ink displays in aircraft cockpits; in my opinion e-ink handles direct sunlight vastly better than any traditional smartphone or tablet screen. However, navigating airspace and terrain on a monochrome display, while it can work, has it limits. When the [Kobo Clara Colour](https://gl.kobobooks.com/products/kobo-clara-colour) came out, it looked like the ultimate hardware platform for a sunlight-readable flight computer running [XCSoar](https://xcsoar.org/). It had the readability of e-ink but with the color contrast needed to clearly separate airspaces and flight paths.
 
-Up to now though, no one's been able to get XCSoar running on the Kobo Clara Colour. The first hurdle is that the usual method of installing XCSoar on an sdcard and replacing the stock sdcard doesn't work, because the Clara Colour doesn't have a removable sd card. The flash is soldered on to the board. And worse, it uses UEFI (secure boot) so even if you could write to the flash directly, it would just brick the device. People have tried.
+Up to now though, no one's been able to get XCSoar running on the Kobo Clara Colour. The first hurdle is that the usual method of installing XCSoar on an sdcard and replacing the stock sdcard doesn't work, because the Clara Colour doesn't have a removable sd card. The flash is soldered on to the board. Also, it uses UEFI (secure boot) so even if you could write to the flash directly, it would just brick the device. People have tried.
 
 Another issue is that the Clara Colour completely lacks an internal GPS module. While you can always hook up an external GPS via Bluetooth or a dangling wired puck, it adds clutter to a compact glider cockpit and introduces another battery you have to worry about charging.
 

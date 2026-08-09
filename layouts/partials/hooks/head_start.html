@@ -1,0 +1,28 @@
+{{ $theme := .Param "theme" | default "auto" }}
+<script>
+  (function () {
+    var configuredTheme = {{ $theme | jsonify | safeJS }};
+    var savedTheme = null;
+
+    try {
+      savedTheme = window.localStorage.getItem("theme");
+    } catch (error) {
+      savedTheme = null;
+    }
+
+    if (savedTheme !== "light" && savedTheme !== "dark") {
+      savedTheme = null;
+    }
+
+    var theme = savedTheme || configuredTheme || "auto";
+    if (theme === "auto") {
+      theme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    }
+
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.classList.add(theme);
+    document.documentElement.style.colorScheme = theme;
+  }());
+</script>
