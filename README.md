@@ -1,4 +1,4 @@
-This is a Hugo site.
+Research blog. Built with Hugo.
 
 What the repo expects:
 - Theme: `typo` from [`.gitmodules`](/home/alireza/prj/research/.gitmodules)
@@ -25,5 +25,3 @@ Notes:
 - The `public/` directory is the generated output.
 - In this checkout, the submodule directories exist but are empty, so `git submodule update --init --recursive` is the first required step.
 - If you do not have Hugo installed, install the `extended` flavor. The site/workflow is built around that variant.
-
-If you want, I can also give you the exact install command for your OS.
