@@ -16,7 +16,7 @@ tag = 'tags'
 description = "A Tech Blog"
 
 # Appearance settings
-theme = 'auto'
+theme = 'dark'
 colorPalette = 'default'
 hideHeader = false
 
