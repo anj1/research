@@ -5,7 +5,7 @@
     {{ if or (not (.Param "hideHeader")) .IsHome }}
 
     <h1 class="header-title">
-        <a href="{{ site.BaseURL }}">{{ site.Title }}</a>
+        <a href="{{ site.Home.RelPermalink }}">{{ site.Title }}</a>
     </h1>
 
     <div class="header-menu">
@@ -16,7 +16,8 @@
 
         <p
             class="small {{ if eq .name (lower $currentPage.Name) }} bold {{end}}">
-            <a href="{{ .url }}" {{ if and (isset . "newTab") .newTab
+            {{ $href := cond (eq .url "/") site.Home.RelPermalink (strings.TrimPrefix "/" .url | relURL) }}
+            <a href="{{ $href }}" {{ if and (isset . "newTab") .newTab
                 }}target="_blank" rel="noopener noreferrer" {{ end }}>
                 /{{.name }}
             </a>

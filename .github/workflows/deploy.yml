@@ -25,6 +25,9 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           # if the submodule is private in another org, set `token: ${{ secrets.PAT_WITH_REPO_SCOPE }}`
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v5
       - uses: peaceiris/actions-hugo@v3
         with:
           hugo-version: '0.163.3'
@@ -32,7 +35,7 @@ jobs:
       - name: Build
         env:
           HUGO_ENV: production
-        run: hugo --gc --minify
+        run: hugo --gc --minify --baseURL "${{ steps.pages.outputs.base_url }}/"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./public
