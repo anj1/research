@@ -8,9 +8,9 @@ math = true
 
 [Gaussian Splats](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/) are becoming really popular for computer graphics. You can do photorealistic rendering in a way that wasn't really possible before and you can use a lot of machine learning methods for things like learning scenes and generating new scenes. But compared to traditional (polygon) based rendering, there's a tradeoff: you need to process, sort, and render a lot more primitives (millions of splats) in real time.
 
-The official papers usually show off CUDA-based renderers, which is great but locks you into specific hardware or requires native apps that can't run in a browser. I wanted to build something that could hit 60fps on basically any machine with a modern browser. That meant figuring out how to do the heaviest part (the sorting) entirely on the GPU using web-standard APIs.
+The official paper used a CUDA-based renderer, which is fast, which can't (easily) run across different devices. I wanted to build something that achieve real-time performance on basically any machine with a modern browser. That meant figuring out how to do the heaviest part (the sorting) entirely on the GPU using web-standard APIs.
 
-So a while ago, [I built a WebGL2 renderer](https://github.com/PanverseRobotics/portality-web-viewer) that does exactly that. The core idea is to offload the entire per-frame sort of millions of splats to the GPU using a bitonic sorting network implemented in fragment shaders. You can try it in your browser [here!](https://anj1.github.io/research/splat-viewer/?camera=-1.4896482414801953%2C3.390495575032005%2C-0.7877998849693162&lookAt=-0.39199591430028635%2C1.6863556266639323%2C1.3527185719665666&up=-0.02041277475655079%2C-0.7872545123100281%2C-0.6162927746772766&download=true&url=https://anj1-splats.s3.us-east-1.amazonaws.com/nike.splat) (move mouse around to rotate and interact)
+So a while ago, [I built a WebGL2 renderer](https://github.com/PanverseRobotics/portality-web-viewer) that does exactly that. The core idea is to perform the entire per-frame sort on the GPU. This involves sorting millions of splats, so a fast algorithm is necessary. I'm using a bitonic sorting network implemented in fragment shaders. You can try the final renderer your browser [here!](https://anj1.github.io/research/splat-viewer/?camera=-1.4896482414801953%2C3.390495575032005%2C-0.7877998849693162&lookAt=-0.39199591430028635%2C1.6863556266639323%2C1.3527185719665666&up=-0.02041277475655079%2C-0.7872545123100281%2C-0.6162927746772766&download=true&url=https://anj1-splats.s3.us-east-1.amazonaws.com/nike.splat) (move mouse around to rotate and interact)
 
 Here’s the breakdown of the tech stack and the main tricks I used:
 
@@ -25,15 +25,15 @@ Let's get into the platform choice first.
 
 When you're building for the web, you've got a few graphics APIs to choose from: WebGL and WebGL2, for example, and also a more compute-oriented API which is WebGPU.
 
-WebGPU is obviously the future. It has proper compute shaders which would make a GPGPU task like this much more straightforward to implement. But I was building a product, and browser support for WebGPU just wasn't (and still isn't quite) there yet. I needed something that would run everywhere, period. WebGL1 has the best support but it's based on OpenGL ES 2.0 and is missing fundamental features for compute work.
+WebGPU is obviously the future. It has proper compute shaders which would make a GPGPU task like this much more straightforward to implement. But I was building a product, and browser support for WebGPU just wasn't (and still isn't quite) there yet. WebGL1 has the best support but it's based on OpenGL ES 2.0 and is missing fundamental features for compute work.
 
-So, **WebGL2 was the only practical choice**. It's got 97%+ browser support and is based on OpenGL ES 3.0, which added just enough GPGPU-friendly features to make this project possible.
+So, WebGL2 was a good middle ground choice. As of when I was writing the library it had 97%+ browser support. It's based on OpenGL ES 3.0, which added just enough GPGPU-friendly features to make this project possible.
 
 ### GPGPU with a graphics library
 
-The main GPGPU pattern in WebGL is to dump all your data into textures and then run fragment shaders to process it, rendering the output to another texture.
+WebGL has certain safeguards preventing running arbitrary code, so to do general comptuation you need to dump all your data into textures and then run fragment shaders to process it, rendering the output to another texture.
 
-WebGL1 makes this painful because it mostly just supports 8-bit-per-channel textures (like `RGBA8`). To store a 32-bit float, you have to manually encode it across the four 8-bit channels of a single pixel, then decode it back in the shader. Slow.
+WebGL1 makes this painful because it mostly just supports 8-bit-per-channel textures (like `RGBA8`). To store a 32-bit float, you have to manually encode it into a single pixel (as a 32 bit float) then decode it back in the shader. This is unnecessarily slow.
 
 WebGL2 fixes this with native support for better texture formats:
 
