@@ -1,0 +1,22 @@
++++
+title = "AI Writing"
+date = 2026-12-20
++++
+
+You've probably had an experience where you read something online, like a blog post, or article, and it's fine, maybe even pretty good, and then you find out an AI wrote it. Perhaps someone told you, or you put it through Pangram or ZeroGPT. I'm guessing that after learning this your opinion of it diminished. Even though the words didn't change at all, the only thing that changed was what you knew about where they came from.
+
+You might say "well the text was off somehow and I just hadn't put my finger on it yet." And maybe that's true. But there's this kind of awkward piece of evidence against it being true in general, which is that companies like Pangram sell software to detect AI writing, and they have customers. People can't really do it reliably just by reading text themselves. If the writing was obviously fishy nobody would need to buy a tool to spot it!
+
+Now for some things, like screening job applications, it's true there's not enough time to read them manually. But it turns out to be quite hard even to write software to do AI detection automatically. There's no *good* open-source pangram. Again, if it was easy to detect, there'd be no need to pay for a tool like pangram.
+
+But what is it that bothers people about AI writing? Perhaps partly it's a certain kind of repetition. The same few sentence shapes keep coming up, like the short dramatic line at the end of the paragraph, or the "it's not X, it's Y" thing, or "rule of 3", and they come up so often you start seeing them instead of seeing what the writing is actually saying. Which is a real flaw, but its a different kind of flaw than bad writing. It's more like when a friend says "basically" every other sentence, they can still be great to chat with, it just becomes a bit annoying after a while. It's easy to prompt models *not* to use these patterns, by the way.
+
+This is, I think, where the detectors do us all collectively a disservice. A tool like Pangram or ZeroGPT isn't judging if the writing is good, what it does is look for statistical patterns that are common in machine text across a huge amount of examples and then it estimates the odds a passage came from a model. But when people see "likely AI" what they read is "this is slop". Imagine you run a passage you really liked through one of these and it comes back flagged as AI generated, or AI assisted. The tool told you something about where the text came from but it feels like it told you something about your taste, which is not the same thing at all.
+
+I do think that sting is worth taking seriously though, because I think it points at something that's deeper than style. For a long time, if you had a finished piece of writing, this was kind of evidence that somebody spent time on it. A careful email meant someone cared enough to be careful with it. An essay meant somebody sat there for hours thinking. AI text breaks that, and I think alot of the dislike people have for certain phrasings is really dislike for that being broken, and it just gets attached to whatever style happens to give it away.
+
+Which also explains I think why finding out something you liked was AI can feel worse than just reading something you didn't like in the first place. If you dislike a piece, that costs you nothing except some time perhaps. But if you liked it and then you learn the effort you assumed was there wasn't, that feels like being taken in, and people are really sensitive about being cheated. There's probably strong evolutionary reasons for this. And the detectors keep that going, since every passage that gets flagged is like another little version of the same feeling.
+
+For some people its more than feeling cheated, it's closer to grief. Like a worry that being clever with words is cheap now and that the years you spent getting good at something might not count for much anymore. That's a valid thing to worry about! And I don't have a neat answer for it honestly.
+
+Oh and btw, sorry if this disappoints you, but this post was written by AI too (Claude Opus, to be precise). Like most LinkedIn posts are these days. But don't worry: I wrote some of the scattered ideas first, then asked AI to rewrite it, using a "special" prompt. And then I proofread it. I hereby give you permission to like this, and I'm here to tell you that if you did, you still have good taste, and this does not diminish your taste or perception!

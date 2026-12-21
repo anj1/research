@@ -1,6 +1,8 @@
 +++
 title = 'Running XCSoar on the Kobo Clara Colour'
 date = 2026-08-09T06:08:05+12:00
+edited = 2026-12-20
+description = "Running XCSoar on a colour e-ink reader and fitting a custom GPS module inside the Kobo Clara Colour."
 draft = false
 +++
 
@@ -18,7 +20,7 @@ Obviously some hardware and software mods would be necessary, but before cutting
 
 ![First bootup of XCSoar on the Kobo via NickelMenu, showing the splash screen.](img/00-xcsoar-initial.jpg)
 
-Getting into the main UI, it was obvious some work was needed. The rendering was a mess and the button text didn't work. But the core application was running. This was enough to convince me the project was possible on the software side, so now I wanted to see if it was possible on the hardware side.
+Getting into the main UI, it loaded, but it was obvious some work was needed! The rendering was a mess and the button text didn't work. But the core application was running. This was enough to convince me the project was possible on the software side, so now I wanted to see if it was possible on the hardware side.
 
 ![First UI of XCSoar, showing the main status indicators. Rendering is wrong and button text doesn't work.](img/01-xcsoar-sim.jpg)
 

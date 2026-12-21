@@ -1,0 +1,124 @@
+@import "fonts.css";
+
+:root {
+  color-scheme: dark;
+  --ink: #dadada;
+  --muted: #a3a3a3;
+  --paper: #141414;
+  --code: #1e1e1e;
+  --border: #404040;
+  --mono: Monaspace, ui-monospace, monospace;
+}
+:root.light {
+  color-scheme: light;
+  --ink: #242424;
+  --muted: #6b6b6b;
+  --paper: white;
+  --code: #f9f9f9;
+  --border: #ddd;
+}
+
+* { box-sizing: border-box; }
+html { overflow-y: scroll; }
+body {
+  margin: auto;
+  max-width: 780px;
+  padding: 2rem 1.4em 3rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 18px/1.5 Literata, Georgia, serif;
+  overflow-wrap: anywhere;
+}
+a, button { color: inherit; }
+a:hover, button:hover { color: var(--muted); }
+button { font: inherit; cursor: pointer; }
+h1, h2, h3, h4 { line-height: 1.2; margin: 2rem 0 1.5rem; }
+h1 { font-size: 2em; }
+h2 { font-size: 1.8em; }
+h3, h4 { font-size: 1.3em; margin: 1.5rem 0 1rem; }
+p { margin: 1rem 0; }
+ul, ol { padding-left: 2rem; }
+
+.masthead { margin-bottom: 3rem; }
+.brand { font-size: 2.6em; line-height: 1.2; font-weight: bold; text-decoration: none; }
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .5rem;
+  margin-top: 1rem;
+  font: 1rem/1.5 var(--mono);
+}
+.menu [aria-current] { font-weight: bold; }
+#theme { background: none; border: 0; padding: 0; text-decoration: underline; }
+.github { display: inline-block; margin: .75rem 0 1.25rem; }
+.github svg { width: 20px; height: 20px; }
+.posts { padding: 0; list-style: none; }
+.posts li {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  align-items: baseline;
+  gap: 1rem;
+  margin-bottom: .5rem;
+}
+.posts time { text-align: right; font: small var(--mono); }
+.breadcrumbs { font: small/1.6 var(--mono); margin-bottom: -1rem; }
+article header { margin-bottom: 2rem; }
+article h1 { margin-bottom: .75rem; }
+article header p { margin: 0; }
+.date { color: var(--muted); }
+.edited { display: inline-block; }
+img { display: block; width: auto; max-width: 100%; max-height: 800px; height: auto; margin: 1rem auto; }
+.permalink { text-decoration: none; font: .8em var(--mono); opacity: 0; }
+:is(h2, h3, h4):hover .permalink, .permalink:focus { opacity: 1; }
+
+/* Keep wide equations, tables and code scrollable inside the reading column. */
+.math, table, pre { overflow-wrap: normal; }
+div.math, table, pre { overflow-x: auto; margin: 1.75rem 0; }
+.katex-display { width: max-content; min-width: 100%; padding: .25em; }
+span.math { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; }
+.math .katex { font-size: 1.1em; }
+table { display: block; border-collapse: collapse; }
+th, td { border: 1px solid var(--border); padding: .5rem; text-align: left; }
+th { background: var(--code); }
+td .math { white-space: nowrap; }
+
+code { font: .9em/1.5 var(--mono); }
+:not(pre) > code { background: var(--code); padding: 2px; border-radius: 3px; }
+pre { padding: 1.5rem; border: 1px solid var(--border); border-radius: 10px; }
+.code-block { position: relative; }
+.code-block button {
+  position: absolute;
+  top: .4rem;
+  right: .4rem;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: .25rem .4rem;
+  font: .8rem var(--mono);
+}
+@media (hover: hover) {
+  .code-block:not(:hover, :focus-within) button { opacity: 0; }
+}
+pre .keyword, pre .function { font-weight: bold; }
+pre .comment, pre .string { color: var(--muted); font-style: italic; }
+
+.share { margin: 4rem 0 2rem; display: flex; flex-wrap: wrap; gap: .5rem; font-size: .85rem; }
+.share span { width: 100%; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.share a { padding: .35rem .75rem; border: 1px solid; border-radius: 2rem; text-decoration: none; }
+.adjacent { display: flex; gap: 1rem; padding: 1rem 0; border-block: 1px solid var(--border); }
+.adjacent a { flex: 1; }
+.adjacent [rel=next] { margin-left: auto; text-align: right; }
+.top { text-align: center; margin-top: 2rem; font: small var(--mono); }
+
+@media (max-width: 640px) {
+  body { font-size: 17px; padding: 1rem 1.1rem 2rem; }
+  .brand { font-size: min(2.4em, 10vw); }
+  .menu { font-size: .87rem; }
+  .masthead { margin-bottom: 2rem; }
+  .posts li { display: block; margin-bottom: 1.25rem; }
+  .posts time { display: block; color: var(--muted); text-align: left; margin-bottom: .2rem; }
+  h1, h2 { font-size: 1.65em; }
+  .adjacent { flex-direction: column; }
+  pre { padding: 1.75rem .75rem 1rem; }
+}

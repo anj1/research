@@ -2,255 +2,665 @@
 title = 'Long Context Transformers with Finely Crafted State Spaces'
 date = 2025-08-02T07:01:49-07:00
 author = "A Nejati"
+edited = 2026-12-20
+description = "How factorized polynomial attention lets you tune the state size of a linear transformer."
 draft = false
 math = true
 +++
 
-<!-- 
-### Abstract
-Linear-time transformers have emerged as a promising solution to the quadratic cost of standard self-attention, but existing methods face a difficult trade-off. Stochastic approaches introduce variance, while deterministic polynomial kernels like Power Attention offer only coarse, exponential control over their state size, limiting their practicality. We introduce Factorized Polynomial Attention (FPA), a new attention mechanism that is both exact and offers fine-grained, continuous control over its state space. FPA constructs a degree-$n$ polynomial kernel by factorizing it into a product of $n$ inner products in lower-dimensional projected spaces. This formulation allows the state size to be adjusted by tuning the projection dimensions, smoothly navigating the trade-off between memory footprint and expressive power without introducing stochasticity. FPA generalizes several existing linear attention mechanisms, including Power Attention, and its factorized structure is amenable to efficient, hardware-friendly recurrent implementations with $O(L)$ complexity. We formally define the FPA kernel, analyze its invariant properties, and outline a path to efficient GPU execution, presenting a versatile framework for building powerful and scalable long-context transformers. -->
-
-
-The ability of transformers to capture long‐range dependencies hinges on the Θ(L²) cost of softmax self–attention, which becomes prohibitive once the context *L* reaches millions of tokens [1]. To solve this, people have been trying two broad strategies:
-
-**Reducing the number of pairwise interactions.** Examples include strided or windowed schemes [2, 3] and low–rank projections such as Linformer [4]. These methods preserve the softmax kernel but an issue that keeps coming up is degraded recall on tasks that require global context.
-
-**Replacing the kernel itself.** Linearized attention rewrites the softmax kernel as an inner product of feature maps $k(q,k)=\varphi(q)^{\top}\varphi(k)$, giving an $\Theta(L)$ recurrence [5]. Random–feature variants such as Performer’s $\mathrm{FAVOR}^+$ [6] are unbiased but introduce Monte‑Carlo variance that decays only as $\mathcal{O}(m^{-1/2})$ with the number $m$ of features. Deterministic kernels avoid variance but fix the memory footprint: Power attention [7] and its TPOW implementation require a $\binom{d+p-1}{p}$–sized state, which grows rapidly for $p>2$.
-
-Recent work [7, 8, 9] has pointed out that the challenge for long-context models is a fundamental trade-off between recall capacity and inference throughput, governed by the model's recurrent state size. While standard attention performs well at recall, its KV-cache grows linearly, making it memory-intensive. Conversely, efficient alternatives with fixed-size states exhibit degraded performance on recall-intensive tasks.
-
-A promising direction is to hybridize mechanisms: for instance, the BASED architecture [9] combines a degree-2 Taylor approximation of softmax for global context with local sliding-window attention for precision. The work we propose here introduces a significant generalization of this polynomial approach. We observe that the Taylor approximation is just one specific instance of a degree-2 polynomial kernel. In this new approach, we provide a single, unified mechanism to navigate the state-size vs. recall Pareto frontier. By adjusting the projection dimensions $\{d_\ell\}$, the new approach outlined here offers a continuous memory knob to tune model capacity without resorting to stochastic methods or combining disparate architectural components. Furthermore, this new framework is compatible with hybrid designs, suggesting that its global, higher-order modeling capabilities can be complemented by local attention mechanisms to capture both long-range dependencies and fine-grained local interactions, forming a powerful new class of efficient transformers.
-
-**Factorized Polynomial Attention (FPA).** We propose¹ an exact kernel that expresses a degree‑$n$ polynomial as a product of $n$ lower‑dimensional dot products:
-$$k_{\text{FPA}}(q,k)=\prod_{\ell=1}^{n}\bigl((W^{(\ell)}q)^{\top}(W^{(\ell)}k)\bigr)$$
-where the branch widths $d_\ell$ are user‑specified. Setting $n=1$ recovers linear attention; $n=d$ and $W^{(\ell)}=I$ recover Power attention of order $d$. Between these extremes, $\sum_\ell d_\ell$ acts as a **continuous memory knob** with no stochastic error. In addition, if desired, additional parameters can be eliminated if $W^{(\ell)}$ are fixed blocks. The outer‑product update factorizes into $n$ standard GEMMs, enabling GPU/TPU fusion.
-
-In this work, we introduce FPA, discuss various special cases, briefly discuss efficient implementation, and also discuss its relationship with other work. To my knowledge, no published method delivers an exact polynomial kernel with arbitrarily adjustable state that is amenable to the fast‑weight update. Works closest in spirit (product kernels [10], Kronecker attention [11], higher‑order transformers [12]) either maintain quadratic complexity in $L$ or fix the state width. We leave detailed evaluation of FPA on sequence modeling tasks to subsequent papers.
-
-## Background
-
-We start from the foundations of sequence modeling, primarily drawing from the Transformer architecture and its subsequent linear-time variants. I'll provide a brief overview of the concepts essential for understanding Factorized Polynomial Attention.
-
-**Transformers and Self-Attention.** At the core of the Transformer architecture [1] is the self-attention mechanism. Given a sequence of input embeddings represented by matrices for queries ($Q$), keys ($K$), and values ($V$), all in $\mathbb{R}^{L \times d}$ where $L$ is the sequence length and $d$ is the model dimension, standard self-attention computes the output matrix $O \in \mathbb{R}^{L \times d}$ as:
-$$\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^T}{\sqrt{d}}\right)V$$
-
-**Recurrent Neural Networks.**
-Recurrent Neural Networks (RNNs) offer a contrasting approach to sequence modeling. An RNN processes a sequence token-by-token, maintaining a fixed-size hidden state $h_t$ that evolves over time:
-$$h_t = f(h_{t-1}, x_t)$$
-where $x_t$ is the input at timestep $t$. This recurrent nature allows RNNs to operate with a computational cost that is linear in the sequence length, $O(L)$.
-
-**Linear Attention.**
-Linear attention replaces the exponential kernel (softmax) in self-attention with a linear one. As shown by [5], this allows the attention mechanism to be expressed in both a parallel form for training and a recurrent form for efficient inference. Linear attention uses a feature map $\phi(\cdot)$ such that the attention output for a query $q_t$ can be written as:
-$$o_t = \frac{\sum_{i=1}^{t} (\phi(q_t)^T \phi(k_i)) v_i}{\sum_{i=1}^{t} \phi(q_t)^T \phi(k_i)} = \frac{\phi(q_t)^T \sum_{i=1}^{t} \phi(k_i) v_i^T}{\phi(q_t)^T \sum_{i=1}^{t} \phi(k_i)}$$
-By exploiting the associativity of matrix multiplication, and introducing causal masking, the sums can be computed incrementally. Letting $S_t = \sum_{i=1}^{t} \phi(k_i) v_i^T$ and $Z_t = \sum_{i=1}^{t} \phi(k_i)$, the state can be updated recurrently:
-$$S_t = S_{t-1} + \phi(k_t)v_t^T \quad \text{and} \quad Z_t = Z_{t-1} + \phi(k_t)$$
-This formulation achieves $O(Ld^2)$ complexity for parallel training and $O(L)$ for autoregressive inference, but with a state size of $O(d^2)$. However, the sequence modeling performance of simple linear attention often lags behind standard softmax attention, suggesting that the expressive power offered by the large state size of dot-product kernel is crucial.
-
-**Power Attention.** To enhance the expressiveness of linear attention, recent work has explored replacing the simple dot product with a polynomial kernel [7]. The output for power attention is defined as:
+Attention costs $\Theta(L^2)$ [1].
 
 $$
-\mathrm{attn}\_{\text{pow}}^{p}(Q, K, V)_i = \sum\_{j=1}^{i}(Q_i^T K_j)^p V_j
+\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\left(\frac{QK^{\top}}{\sqrt{d}}\right)V,\qquad Q,K,V\in\mathbb{R}^{L\times d}
 $$
 
-Here, $Q_i$ and $K_j$ are vector representations from the query and key matrices, respectively.
+```python
+import numpy as np
+from math import comb, factorial, prod
+from itertools import combinations_with_replacement
+from collections import Counter
 
-This can be viewed as a specific instance of linear attention where the feature map $\phi(\cdot)$ is a tensorization of the input vector, mapping it to a much higher-dimensional space. Specifically, the tensorization is the **TPOW operation**, defined as follows.
+rng = np.random.default_rng(0)
 
-For a vector $x \in \mathbb{R}^d$, its p-th tensor power, $x^{\otimes p}$, is a tensor of rank $p$. The TPOW operation flattens this tensor into a single vector in $\mathbb{R}^{d^p}$. The elements of this vector are all possible products of p elements from the original vector $x$:
+def causal(L):
+    return np.tril(np.ones((L, L), dtype=bool))
 
-$$
-\mathrm{TPOW}_p(x) = \mathrm{flat}(x^{\otimes p}) =
-\begin{bmatrix}
-    \vdots \\\\
-    \prod\_{k=1}^{p} x\_{i\_k} \\\\
-    \vdots
-\end{bmatrix}
-\quad \text{for } (i_1, \dots, i_p) \in \{1, \dots, d\}^p
-$$
+def softmax_attention(Q, K, V):
+    L, d = Q.shape
+    scores = np.where(causal(L), Q @ K.T / np.sqrt(d), -np.inf)
+    weights = np.exp(scores - scores.max(-1, keepdims=True))
+    return (weights / weights.sum(-1, keepdims=True)) @ V
 
+for L in [10**3, 10**6]:
+    print(f"L = {L:>9,}   scores = {L * L:>19,}")
+```
 
-A key mathematical property of the TPOW operation is that the inner product of the TPOW-transformed vectors $q$ and $k$ is equivalent to their original inner product raised to the p-th power:
+```text
+L =     1,000   scores =           1,000,000
+L = 1,000,000   scores =   1,000,000,000,000
+```
 
-$$
-\mathrm{TPOW}_p(q)^T \mathrm{TPOW}_p(k) = (q^T k)^p
-$$
+## Fewer pairs
 
-This identity allows power attention to be framed as an instance of linear attention by setting the feature map $\phi = \mathrm{TPOW}_p$.
+You can keep softmax but just drop some pairs [2, 3, 4].
 
-TPOW as described above contains many redundant entries (identical monomial terms) and unnecessary computation. In the same work ([7]), this drawback was identified, and a more optimized kernel (TSPOW) was suggested as a way of eliminating the redundancy by only retaining the (appropriately scaled) upper-triangular elements of the tensor of monomials. However, this becomes a distinct operation from TPOW and requires its own separate implementation.
+```python
+def window_mask(L, w):
+    i, j = np.indices((L, L))
+    return (j <= i) & (i - j < w)
 
-Increasing dimensions causes the state space to grow exponentially. For instance, with $p=2$, the state size scales with $O(d^4)$, and for $p=3$, it scales with $O(d^6)$, significantly increasing the model's memory capacity. While powerful, this monolithic expansion can be computationally demanding and offers only coarse control over the state space size. The work here is directly motivated by the need for a more granular and efficient method to control the trade-off between model expressiveness and computational cost.
+def strided_mask(L, s):
+    i, j = np.indices((L, L))
+    return (j <= i) & ((i - j < s) | (j % s == s - 1))
 
-In the approach we introduce here, instead of taking the tensor product of the input vector with itself, we take the tensor product of multiple *projections* of the input vector into spaces of varying dimension. This offers a way to tune the state to any desired size while remaining exact and compatible with recursive implementations of linear/power attention.  
+def linformer_scores(Q, K, E):
+    return Q @ (E @ K).T
 
-## Factorized Polynomial Attention (FPA)
+L, w = 4096, 256
+assert window_mask(L, w).sum() < w * L
+```
 
-Here we formally describe FPA. FPA defines a kernel function by first projecting an input vector into several lower-dimensional spaces and then combining them with a product operation.
-
-### The FPA Kernel
-
-The kernel $\phi_{\text{FPA}}$ is constructed in two steps: a projection step and a product step.
-
-First, an input vector $z \in \mathbb{R}^{d_{in}}$ is projected into $n$ separate feature vectors $z^{(1)}, z^{(2)}, \dots, z^{(n)}$ using distinct projection matrices. Each projection is defined as:
-$$z^{(i)} = W^{(i)}z$$
-where $W^{(i)} \in \mathbb{R}^{d_i \times d_{in}}$ is either a fixed or trainable weight matrix for the $i$-th projection, and the resulting vector $z^{(i)}$ has dimension $d_i$. Next, these projected vectors are combined using the Kronecker product ($\otimes$). The final feature map is the Kronecker product of all the projected vectors:
-
-$$\phi_{\text{FPA}}(z) = z^{(1)} \otimes z^{(2)} \otimes \dots \otimes z^{(n)} = \bigotimes_{i=1}^{n} W^{(i)}z$$
-
-The output is a vector in a high-dimensional space $\mathbb{R}^{D}$, where $D = \prod_{i=1}^{n} d_i$. In the case where $W^{(i)} = I$, this reduces to Power Attention with power $n$ and state space size $d^n$. As before, in the case where $n = 1$ and $W^{(1)}=I$, this reduces to standard linear attention. Importantly, by appropriate choice of $d_i$, we can finely tune the size of the state space.
-
-An important note is that the projection matrices $W^{(i)}$ are unique to each attention head. Indeed, the matrices need not even have the same shape across different heads. We can make use of this property to show that the optimized TSPOW kernel is also a special case of FPA, see Notes.
-
-### Relationship to Linear Attention
-A key basic property of the Kronecker product allows computing this kernel without explicitly constructing the state space, as with power attention. The inner product of two transformed vectors in the high-dimensional space simplifies to a product of inner products in the lower-dimensional projected spaces.
-
-For two vectors $q$ and $k$:
+But then recall will break on distant tokens [9].
 
 $$
-\begin{align*}
-\phi_{\text{FPA}}(q)^T \phi_{\text{FPA}}(k) &= \left(\bigotimes_{i=1}^{n} (W^{(i)}q)\right)^T \left(\bigotimes_{i=1}^{n} (W^{(i)}k)\right) \\\\
-&= \prod_{i=1}^{n} \left( (W^{(i)}q)^T (W^{(i)}k) \right)
-\end{align*}
+i-j \ge w \implies A\_{ij}=0
 $$
 
-Substituting this into the linear attention framework gives the final formula for FPA:
+## A different kernel
+
+You can swap the kernel instead [5].
 
 $$
-\mathrm{attn}\_{\text{FPA}}(Q, K, V)_i = \sum\_{j=1}^{i} \left( \prod\_{l=1}^{n} ((W^{(l)}Q_i)^T (W^{(l)}K_j)) \right) V_j
+\kappa(q,k)=\varphi(q)^{\top}\varphi(k)
 $$
 
-### Tunability of the State Space
-FPA exposes two orthogonal knobs: **Branch count** $n$ (kernel degree) and **branch widths** $\{d_k\}$ (state size), tunable to any value between $d$ and $d^n$.
-
-FPA has several advantages. It is exact but without blow-up, offering a deterministic kernel with a finely adjustable state size. Special cases of FPA, such as block‑identity or fixed orthogonal $W^{(k)}$ variants, add few or zero trainable parameters. It is hardware-friendly, with each branch being a standard GEMM; the outer product factorizes into $n$ small updates, compatible with tensor‑core pipelines, tensor‑train and sketch compression. The inductive bias provided by multiplicative feature interactions is useful for arithmetic, symbolic and some vision tasks.
-
-
-## Invariant Properties of FPA
-
-FPA inherits several algebraic symmetries from its construction. Understanding these invariances clarifies both its expressive biases and the kinds of transformations that can be absorbed without changing the attention scores.
-
-1.  **Exchange symmetry.** Because each factor in the FPA kernel is a symmetric bilinear form, the kernel satisfies $k_{\text{FPA}}(q,k)=k_{\text{FPA}}(k,q)$. Consequently, the attention operates on unordered pairs of tokens.
-
-2.  **Branch permutation symmetry.** Multiplication is commutative, so permuting the list $\{W^{(1)},\dots,W^{(n)}\}$ leaves the kernel unchanged. This implies that networks need not track branch order, which simplifies implementation when $n$ is large.
-
-3.  **Common isometry group.** Define the quadratic forms
 $$
-G^{(\ell)}=(W^{(\ell)})^{\top}W^{(\ell)}
+\begin{aligned}
+o\_t &= \frac{\sum\_{i\le t}\kappa(q\_t,k\_i)\ v\_i^{\top}}{\sum\_{i\le t}\kappa(q\_t,k\_i)}
+      = \frac{\varphi(q\_t)^{\top}\sum\_{i\le t}\varphi(k\_i)v\_i^{\top}}{\varphi(q\_t)^{\top}\sum\_{i\le t}\varphi(k\_i)}
+      = \frac{\varphi(q\_t)^{\top}S\_t}{\varphi(q\_t)^{\top}Z\_t} \\\\
+S\_t &= S\_{t-1}+\varphi(k\_t)v\_t^{\top},\qquad Z\_t = Z\_{t-1}+\varphi(k\_t)
+\end{aligned}
 $$
-Let $\mathcal{G} = \{U \in O(d_{\text{in}}) \mid U^{\top}G^{(\ell)}U=G^{(\ell)}; \forall \ell\}$. Then $k_{\text{FPA}}(q,k)$ is invariant under simultaneous rotations $(q,k)\mapsto(Uq,Uk)$ for any $U\in\mathcal{G}$. When all $G^{(\ell)}$ are proportional to the identity, $\mathcal{G}$ equals the full orthogonal group and the kernel is isotropic; otherwise $\mathcal{G}$ shrinks to the intersection of the individual stabilizers.
 
-4.  **Scaling degeneracy.** Re‑scaling a single projection $W^{(\ell)} \mapsto \alpha W^{(\ell)}$ multiplies the kernel by $\alpha^2$. A global renormalization therefore renders absolute scales irrelevant; only the relative norms across branches matter.
+What you've made is an RNN with a fixed state.
 
-5.  **Factor‑wise linearity.** Holding all but one factor fixed, the kernel is linear in that factor. This separability is the key to its efficient fast‑weight implementation.
+$$
+h\_t=f(h\_{t-1},x\_t),\qquad h\_t=(S\_t,Z\_t),\qquad \mathrm{cost}=O(L)
+$$
 
-## Special Cases and Sub‑Families of FPA
+```python
+def kernel_attention(Q, K, V, kernel):
+    L = len(Q)
+    A = np.array([[kernel(Q[i], K[j]) if j <= i else 0.0 for j in range(L)]
+                  for i in range(L)])
+    return A @ V
 
-The general formulation admits numerous interesting sub-families that trade expressiveness against parameter count and invariance. Table 1 summarises some useful ones. As mentioned, Power attention and its TSPOW variant emerge as special cases of FPA, but other novel subtypes emerge as well, providing a large design space to explore.
+def linear_attention(Q, K, V, phi):
+    S = np.zeros((phi(K[0]).size, V.shape[1]))
+    out = []
+    for q, k, v in zip(Q, K, V):
+        S += np.outer(phi(k), v)
+        out.append(phi(q) @ S)
+    return np.array(out)
 
-**Table 1: Representative sub-families of FPA.** All remain positive-definite kernels; each imposes different structural sparsity on the coefficient tensor.
+L, d = 32, 8
+Q, K, V = rng.normal(size=(3, L, d))
+identity = lambda x: x
+assert np.allclose(linear_attention(Q, K, V, identity),
+                   kernel_attention(Q, K, V, np.dot))
+```
 
-| **Name** | **Constraint on $G^{(\ell)}$** | **Implications** |
-| :--- | :--- | :--- |
-| Linear attention | $n = 1$ | Original fast-weight kernel with $O(d)$ state. |
-| Power attention | $n=p, W^{(\ell)} = I$ | Homogeneous degree-$p$ kernel with $d^p$-sized state (TPOW). |
-| Scaled-shared | $G^{(\ell)}=\alpha_\ell G_0$ | Reduces to power attention up to a scalar; illustrates parameter redundancy. |
-| Commuting set | $[G^{(\ell)},G^{(m)}]=0$ | Separates direction vs. branch weighting; Simultaneously diagonalizable. |
-| Diagonal factors | $G^{(\ell)}=\operatorname{diag}(g^{(\ell)})$ | Monomials that never mix coordinates; feature map size $\prod_\ell d_\ell$. |
-| Rank-1 factors | $G^{(\ell)}=a^{(\ell)}a^{(\ell)\top}$ | Minimal-parameter degree-$n$ kernel acting along $n$ learned 1-D directions. |
-| Orthogonal blocks | $\operatorname{tr}(G^{(\ell)}G^{(m)})=0$ for $\ell \neq m$ | Independent sub-space interactions; useful for block-separable structure. |
-| Projector factors | $G^{(\ell)2}=G^{(\ell)}$ | Measures overlap inside $n$ chosen sub-spaces (idempotent). |
-| Coordinate Select | $G^{(\ell)}=\operatorname{diag}(g^{(\ell)} \in \{0, 1\}^d)$| Parameter-free projection that forces interactions only between selected subsets of features. A sub-case of Diagonal and Projector factors. |
-| TSPOW | fixed block-identity $W^{(\ell)}$ | Eliminates monomial redundancy of TPOW while retaining exactness; obtained by setting mutually disjoint coordinate blocks. |
+You can add variance with random features [6].
 
-Notably, some of the special cases lend themselves to highly efficient implementations. For instance, the Coordinate Select case can simply be rewritten as choosing a subset of elements of the input vector.
+$$
+\hat\kappa\_m(q,k)=\frac{1}{m}\sum\_{r=1}^{m}e^{\omega\_r^{\top}q-\lVert q\rVert^2/2}e^{\omega\_r^{\top}k-\lVert k\rVert^2/2},\qquad
+\mathbb{E}\hat\kappa\_m=e^{q^{\top}k},\qquad
+\mathrm{sd}\big(\hat\kappa\_m\big)=O\big(m^{-1/2}\big)
+$$
 
+```python
+def favor_plus(x, omegas):
+    return np.exp(omegas @ x - x @ x / 2) / np.sqrt(len(omegas))
 
-## Efficient Implementation
-A naive implementation of FPA that explicitly materializes the high-dimensional feature maps $\phi_{\text{FPA}}(q)$ and $\phi_{\text{FPA}}(k)$ would not be feasible; the resulting vectors, of dimension $D = \prod_{i=1}^{n} d_i$, would incur prohibitive memory and I/O costs, creating a bottleneck that limits arithmetic intensity. This issue is analogous to the challenge posed by the intermediate $L \times L$ attention matrix in standard softmax attention. To overcome this, we adopt an I/O-aware approach inspired by FlashAttention [13] and its adaptation for Power Attention [7]. By fusing operations into a single GPU kernel, all intermediate computations can be performed on-chip in fast SRAM, avoiding costly reads and writes to HBM. The factorized structure of the FPA kernel is particularly amenable to this strategy. FPA can be implemented using two complementary strategies depending on sequence length.
+q, k = 0.3 * rng.normal(size=(2, 8))
 
-**Parallel (Tiled) Form.** For short to moderate sequence lengths, FPA is implemented as a single fused kernel that computes the attention output block-wise. The inputs $Q, K, V$ are tiled, and for each block of queries and keys, the kernel computes the FPA score matrix on-chip without forming the full $\phi_{\text{FPA}}$ vectors. Instead, it directly computes the product of inner products:
-$$S_{\text{block}} = \prod_{\ell=1}^{n} \left( (W^{(\ell)}Q_{\text{block}})^T (W^{(\ell)}K_{\text{block}}) \right)$$
-This involves $n$ independent, parallelizable matrix multiplications whose results are combined with an element-wise product reduction. The resulting score block is then used to compute the output, which is written back to HBM.
+def spread(m, trials=2000):
+    estimates = [favor_plus(q, om) @ favor_plus(k, om)
+                 for om in rng.normal(size=(trials, m, 8))]
+    return np.std(estimates)
 
-**Recurrent (Chunked) Form.** For very long sequences, FPA's equivalence to linear attention permits a recurrent formulation with $O(L)$ complexity. We utilize a chunked parallel algorithm. The state update rule, $S_t = S_{t-1} + \phi_{\text{FPA}}(k_t)v_t^T$, is computed in segments. The outer product $\phi_{\text{FPA}}(k_t)v_t^T$ is computed efficiently by exploiting the Kronecker product structure of $\phi_{\text{FPA}}(k_t)$, again avoiding materialization of the high-dimensional state. This dual-formulation ensures that FPA can be implemented efficiently across all sequence length regimes, combining the parallelism of attention with the linear-time complexity of RNNs.
+spreads = {m: spread(m) for m in [16, 64, 256, 1024]}
+for m, s in spreads.items():
+    print(f"m = {m:>4}   sd = {s:.4f}")
+assert 6 < spreads[16] / spreads[1024] < 10
+```
+
+```text
+m =   16   sd = 0.7546
+m =   64   sd = 0.3473
+m =  256   sd = 0.1859
+m = 1024   sd = 0.0962
+```
+
+Power attention is exact, but the size of the state blows up [7].
+
+$$
+\mathrm{attn}\_{\mathrm{pow}}^{p}(Q,K,V)\_i=\sum\_{j=1}^{i}\left(Q\_i^{\top}K\_j\right)^{p}V\_j
+$$
+
+```python
+d = 64
+print(f"{'p':>2} {'d^p':>12} {'C(d+p-1,p)':>12}")
+for p in [1, 2, 3, 4]:
+    print(f"{p:>2} {d**p:>12,} {comb(d + p - 1, p):>12,}")
+```
+
+```text
+ p          d^p   C(d+p-1,p)
+ 1           64           64
+ 2        4,096        2,080
+ 3      262,144       45,760
+ 4   16,777,216      766,480
+```
+
+You can set the recall–throughput trade-off by tweaking state size [7, 8, 9].
+
+$$
+\mathrm{mem}\_{\mathrm{softmax}}(L)=2Ld\xrightarrow{L\to\infty}\infty,
+\qquad
+\mathrm{mem}\_{\mathrm{linear}}(L)=D\ d\_v=\mathrm{const}
+$$
+
+BASED combines a Taylor kernel with a sliding window [9].
+
+$$
+e^{x}\approx 1+x+\tfrac{x^2}{2},\qquad
+\varphi\_{\mathrm{T}}(x)=\left[1,\ x,\ \tfrac{1}{\sqrt{2}}\ \mathrm{vec}(xx^{\top})\right]
+$$
+
+```python
+def taylor_features(x):
+    return np.concatenate([[1.0], x, np.outer(x, x).ravel() / np.sqrt(2)])
+
+q, k = rng.normal(size=(2, 8))
+s = q @ k
+assert np.isclose(taylor_features(q) @ taylor_features(k), 1 + s + s**2 / 2)
+```
+
+## Tensor powers
+
+In TPOW, you turns powers into dot products [7].
+
+$$
+\begin{aligned}
+(q^{\top}k)^{p}
+&=\Big(\sum\_{i}q\_ik\_i\Big)^{p}
+=\sum\_{i\_1,\dots,i\_p}\prod\_{r=1}^{p}q\_{i\_r}\prod\_{r=1}^{p}k\_{i\_r} \\\\
+&=\mathrm{flat}(q^{\otimes p})^{\top}\mathrm{flat}(k^{\otimes p})
+=\mathrm{TPOW}\_p(q)^{\top}\mathrm{TPOW}\_p(k)
+\end{aligned}
+$$
+
+```python
+def tpow(x, p):
+    out = np.ones(1)
+    for _ in range(p):
+        out = np.kron(out, x)
+    return out
+
+for p in [1, 2, 3]:
+    assert tpow(q, p).size == q.size ** p
+    assert np.isclose(tpow(q, p) @ tpow(k, p), (q @ k) ** p)
+```
+
+TSPOW removes the duplicates [7].
+
+$$
+\mathrm{TSPOW}\_p(x)\_{i\_1\le\cdots\le i\_p}=\sqrt{\binom{p}{c\_1,\dots,c\_d}}\ \prod\_{r=1}^{p}x\_{i\_r},
+\qquad
+d^{p}\ \longrightarrow\ \binom{d+p-1}{p}
+$$
+
+```python
+def multinomial(index_tuple):
+    p = len(index_tuple)
+    return factorial(p) // prod(factorial(c) for c in Counter(index_tuple).values())
+
+def tspow(x, p):
+    return np.array([np.sqrt(multinomial(t)) * prod(x[i] for i in t)
+                     for t in combinations_with_replacement(range(len(x)), p)])
+
+for p in [1, 2, 3]:
+    assert tspow(q, p).size == comb(q.size + p - 1, p)
+    assert np.isclose(tspow(q, p) @ tspow(k, p), (q @ k) ** p)
+```
+
+## Factorized Polynomial Attention
+
+In FPA (the new idea here), you project first, then take a tensor product¹.
+
+$$
+z^{(\ell)}=W^{(\ell)}z,\qquad W^{(\ell)}\in\mathbb{R}^{d\_\ell\times d\_{\mathrm{in}}},\qquad
+\varphi\_{\mathrm{FPA}}(z)=\bigotimes\_{\ell=1}^{n}W^{(\ell)}z\in\mathbb{R}^{D},\qquad D=\prod\_{\ell=1}^{n}d\_\ell
+$$
+
+```python
+def fpa_features(x, Ws):
+    out = np.ones(1)
+    for W in Ws:
+        out = np.kron(out, W @ x)
+    return out
+```
+
+The big vector never needs to exist.
+
+$$
+(a\otimes b)^{\top}(c\otimes e)=(a^{\top}c)(b^{\top}e)
+$$
+
+$$
+\varphi\_{\mathrm{FPA}}(q)^{\top}\varphi\_{\mathrm{FPA}}(k)
+=\Big(\bigotimes\_{\ell}W^{(\ell)}q\Big)^{\top}\Big(\bigotimes\_{\ell}W^{(\ell)}k\Big)
+=\prod\_{\ell=1}^{n}(W^{(\ell)}q)^{\top}(W^{(\ell)}k)
+=:\kappa\_{\mathrm{FPA}}(q,k)
+$$
+
+```python
+def fpa_kernel(q, k, Ws):
+    return prod((W @ q) @ (W @ k) for W in Ws)
+
+d = 8
+Ws = [rng.normal(size=(r, d)) for r in (3, 5, 2)]
+assert fpa_features(q, Ws).size == 3 * 5 * 2
+assert np.isclose(fpa_features(q, Ws) @ fpa_features(k, Ws), fpa_kernel(q, k, Ws))
+```
+
+So FPA is linear attention.
+
+$$
+\mathrm{attn}\_{\mathrm{FPA}}(Q,K,V)\_i=\sum\_{j=1}^{i}\left(\prod\_{\ell=1}^{n}(W^{(\ell)}Q\_i)^{\top}(W^{(\ell)}K\_j)\right)V\_j
+$$
+
+```python
+Q, K, V = rng.normal(size=(3, 32, d))
+assert np.allclose(linear_attention(Q, K, V, lambda x: fpa_features(x, Ws)),
+                   kernel_attention(Q, K, V, lambda a, b: fpa_kernel(a, b, Ws)))
+```
+
+The older kernels fall out as special cases.
+
+$$
+n=1,\ W^{(1)}=I\ \Rightarrow\ \kappa=q^{\top}k,
+\qquad
+W^{(\ell)}=I\ \ \forall \ell\ \Rightarrow\ \kappa=(q^{\top}k)^{n}
+$$
+
+```python
+I = np.eye(d)
+assert np.isclose(fpa_kernel(q, k, [I]), q @ k)
+for p in [2, 3]:
+    assert np.allclose(fpa_features(q, [I] * p), tpow(q, p))
+```
+
+The Taylor kernel is a degree-2 FPA too [9].
+
+$$
+\tilde{x}=[1,x],\qquad
+1+s+\tfrac{s^2}{2}=\tfrac12(1+s)^2+\tfrac12=\tfrac12\ \kappa\_{\mathrm{FPA}}(\tilde q,\tilde k)\big\vert\_{n=2,\ W=I}+\tfrac12
+$$
+
+```python
+aug = lambda x: np.concatenate([[1.0], x])
+I_aug = np.eye(d + 1)
+assert np.isclose(taylor_features(q) @ taylor_features(k),
+                  0.5 * fpa_kernel(aug(q), aug(k), [I_aug, I_aug]) + 0.5)
+```
+
+The state size becomes a dial.
+
+$$
+D=\prod\_{\ell=1}^{n}d\_\ell,\qquad d\_\ell\in\lbrace 1,\dots,d\rbrace
+$$
+
+```python
+d = 64
+power_sizes = [d**p for p in (1, 2, 3)]
+fpa_sizes = sorted({a * b for a in range(1, d + 1) for b in range(1, d + 1)})
+
+def best_under(budget, sizes):
+    return max(s for s in sizes if s <= budget)
+
+print(f"{'budget':>7} {'power':>6} {'FPA n=2':>8}")
+for budget in [300, 1000, 2500, 4000]:
+    print(f"{budget:>7} {best_under(budget, power_sizes):>6} {best_under(budget, fpa_sizes):>8}")
+print(len(power_sizes[:2]), "vs", len(fpa_sizes), "distinct sizes in [1, 4096]")
+```
+
+```text
+ budget  power  FPA n=2
+    300     64      300
+   1000     64     1000
+   2500     64     2500
+   4000     64     3969
+2 vs 1263 distinct sizes in [1, 4096]
+```
+
+## Invariances
+
+The kernel depends only on the Gram matrices.
+
+$$
+G^{(\ell)}=W^{(\ell)\top}W^{(\ell)},\qquad \kappa\_{\mathrm{FPA}}(q,k)=\prod\_{\ell=1}^{n}q^{\top}G^{(\ell)}k
+$$
+
+```python
+d = 8
+Ws = [rng.normal(size=(r, d)) for r in (3, 5, 2)]
+Gs = [W.T @ W for W in Ws]
+q, k = rng.normal(size=(2, d))
+assert np.isclose(fpa_kernel(q, k, Ws), prod(q @ G @ k for G in Gs))
+```
+
+It is symmetric.
+
+$$
+\kappa\_{\mathrm{FPA}}(q,k)=\kappa\_{\mathrm{FPA}}(k,q)
+$$
+
+```python
+assert np.isclose(fpa_kernel(q, k, Ws), fpa_kernel(k, q, Ws))
+```
+
+Branch order does not matter.
+
+$$
+\kappa\_{\mathrm{FPA}}\big(\cdot\ ;W^{(\sigma(1))},\dots,W^{(\sigma(n))}\big)=\kappa\_{\mathrm{FPA}}\big(\cdot\ ;W^{(1)},\dots,W^{(n)}\big)\quad\forall\sigma\in S\_n
+$$
+
+```python
+assert np.isclose(fpa_kernel(q, k, Ws), fpa_kernel(q, k, Ws[::-1]))
+```
+
+Shared isometries leave it unchanged.
+
+$$
+\mathcal{G}=\left\lbrace U\in O(d\_{\mathrm{in}})\ :\ U^{\top}G^{(\ell)}U=G^{(\ell)}\ \ \forall\ell\right\rbrace,
+\qquad
+\kappa\_{\mathrm{FPA}}(Uq,Uk)=\kappa\_{\mathrm{FPA}}(q,k)\quad\forall U\in\mathcal{G}
+$$
+
+$$
+G^{(\ell)}\propto I\ \ \forall\ell\ \Rightarrow\ \mathcal{G}=O(d\_{\mathrm{in}})
+$$
+
+```python
+r = 5
+Ws_sub = [np.hstack([rng.normal(size=(m, r)), np.zeros((m, d - r))]) for m in (3, 4)]
+R, _ = np.linalg.qr(rng.normal(size=(d - r, d - r)))
+U = np.block([[np.eye(r), np.zeros((r, d - r))], [np.zeros((d - r, r)), R]])
+assert all(np.allclose(U.T @ W.T @ W @ U, W.T @ W) for W in Ws_sub)
+assert np.isclose(fpa_kernel(U @ q, U @ k, Ws_sub), fpa_kernel(q, k, Ws_sub))
+```
+
+Scale moves between branches freely.
+
+$$
+W^{(\ell)}\mapsto\alpha W^{(\ell)}\ \Rightarrow\ \kappa\mapsto\alpha^{2}\kappa,
+\qquad
+\prod\_\ell\alpha\_\ell=1\ \Rightarrow\ \kappa\ \text{unchanged}
+$$
+
+```python
+alpha = 3.0
+assert np.isclose(fpa_kernel(q, k, [alpha * Ws[0], *Ws[1:]]), alpha**2 * fpa_kernel(q, k, Ws))
+assert np.isclose(fpa_kernel(q, k, [alpha * Ws[0], Ws[1] / alpha, Ws[2]]), fpa_kernel(q, k, Ws))
+```
+
+It is linear in each factor.
+
+$$
+\kappa\big(G^{(1)}+H,\ G^{(2)},\dots\big)=\kappa\big(G^{(1)},G^{(2)},\dots\big)+\kappa\big(H,G^{(2)},\dots\big)
+$$
+
+```python
+gram_kernel = lambda q, k, Gs: prod(q @ G @ k for G in Gs)
+H = rng.normal(size=(d, d))
+H = H @ H.T
+assert np.isclose(gram_kernel(q, k, [Gs[0] + H, *Gs[1:]]),
+                  gram_kernel(q, k, Gs) + gram_kernel(q, k, [H, *Gs[1:]]))
+```
+
+## Sub-families
+
+Constraints on $G^{(\ell)}$ carve out sub-families.
+
+| Name | Constraint | $\kappa(q,k)$ | $D$ |
+| :--- | :--- | :--- | :--- |
+| Linear | $n=1,\ W=I$ | $q^{\top}k$ | $d$ |
+| Power | $n=p,\ W^{(\ell)}=I$ | $(q^{\top}k)^{p}$ | $d^{p}$ |
+| Scaled-shared | $G^{(\ell)}=\alpha\_\ell G\_0$ | $\left(\prod\_\ell\alpha\_\ell\right)(q^{\top}G\_0k)^{n}$ | $\mathrm{rank}(G\_0)^{n}$ |
+| Commuting | $G^{(\ell)}G^{(m)}=G^{(m)}G^{(\ell)}$ | $\prod\_\ell\sum\_i\lambda^{(\ell)}\_i(u\_i^{\top}q)(u\_i^{\top}k)$ | $\prod\_\ell d\_\ell$ |
+| Diagonal | $G^{(\ell)}=\mathrm{diag}(g^{(\ell)})$ | $\prod\_\ell\sum\_i g^{(\ell)}\_iq\_ik\_i$ | $\prod\_\ell d\_\ell$ |
+| Rank-1 | $G^{(\ell)}=a^{(\ell)}a^{(\ell)\top}$ | $\prod\_\ell(a^{(\ell)\top}q)(a^{(\ell)\top}k)$ | $1$ |
+| Orthogonal blocks | $\mathrm{tr}(G^{(\ell)}G^{(m)})=0,\ \ell\ne m$ | $\prod\_\ell q^{\top}G^{(\ell)}k$ | $\prod\_\ell d\_\ell$ |
+| Projector | $(G^{(\ell)})^{2}=G^{(\ell)}$ | $\prod\_\ell(P\_\ell q)^{\top}(P\_\ell k)$ | $\prod\_\ell\mathrm{rank}(P\_\ell)$ |
+| Coordinate select | $G^{(\ell)}=\mathrm{diag}(g^{(\ell)}),\ g^{(\ell)}\in\lbrace0,1\rbrace^{d}$ | $\prod\_\ell q\_{s\_\ell}^{\top}k\_{s\_\ell}$ | $\prod\_\ell\lvert s\_\ell\rvert$ |
+| TSPOW | block-identity $W^{(\ell)}\_h$ per head | $(q^{\top}k)^{p}$ | $\binom{m+p-1}{p}b^{p}$ |
+
+Coordinate select is just indexing.
+
+$$
+W^{(\ell)}=I\_{s\_\ell,:}\ \Rightarrow\ W^{(\ell)}x=x\_{s\_\ell}
+$$
+
+```python
+subsets = [np.array([0, 2, 5]), np.array([1, 3]), np.array([4, 6, 7, 0])]
+selectors = [np.eye(d)[s] for s in subsets]
+assert np.allclose(fpa_features(q, selectors),
+                   np.kron(np.kron(q[subsets[0]], q[subsets[1]]), q[subsets[2]]))
+assert np.isclose(fpa_kernel(q, k, selectors), prod(q[s] @ k[s] for s in subsets))
+```
+
+Rank-1 factors collapse to a scalar state.
+
+$$
+W^{(\ell)}=a^{(\ell)\top}\in\mathbb{R}^{1\times d}\ \Rightarrow\ \varphi\_{\mathrm{FPA}}(x)=\prod\_\ell a^{(\ell)\top}x\in\mathbb{R}
+$$
+
+```python
+rank_one = [rng.normal(size=(1, d)) for _ in range(3)]
+assert fpa_features(q, rank_one).shape == (1,)
+```
+
+## Efficient implementation
+
+If you want efficiency, don't materialize the features [13, 7].
+
+$$
+\mathrm{mem}\big(\varphi\_{\mathrm{FPA}}(K)\big)=L\prod\_\ell d\_\ell
+\quad\longrightarrow\quad
+\mathrm{mem}\big(\lbrace W^{(\ell)}K\rbrace\_\ell\big)=L\sum\_\ell d\_\ell
+$$
+
+The parallel form uses tiles of $n$ matmuls.
+
+$$
+S\_{\mathrm{blk}}=\bigodot\_{\ell=1}^{n}\left(Q\_{\mathrm{blk}}W^{(\ell)\top}\right)\left(K\_{\mathrm{blk}}W^{(\ell)\top}\right)^{\top}
+$$
+
+```python
+def fpa_parallel(Q, K, V, Ws, block=16):
+    L = len(Q)
+    out = np.zeros((L, V.shape[1]))
+    for i0 in range(0, L, block):
+        Qb = Q[i0:i0 + block]
+        for j0 in range(0, i0 + 1, block):
+            Kb = K[j0:j0 + block]
+            S = np.ones((len(Qb), len(Kb)))
+            for W in Ws:
+                S *= (Qb @ W.T) @ (Kb @ W.T).T
+            if j0 == i0:
+                S *= causal(len(Qb))[:, :len(Kb)]
+            out[i0:i0 + block] += S @ V[j0:j0 + block]
+    return out
+
+L = 100
+Q, K, V = rng.normal(size=(3, L, d))
+reference = kernel_attention(Q, K, V, lambda a, b: fpa_kernel(a, b, Ws))
+assert np.allclose(fpa_parallel(Q, K, V, Ws), reference)
+```
+
+The recurrent form carries a factored state across chunks.
+
+$$
+S\_c\in\mathbb{R}^{d\_1\times\cdots\times d\_n\times d\_v},\qquad
+S\_{c+1}=S\_c+\sum\_{t\in c}\Big(\bigotimes\_\ell W^{(\ell)}k\_t\Big)\otimes v\_t,\qquad
+o\_t=\underbrace{S\_c\times\_{1..n}\big(W^{(\ell)}q\_t\big)\_\ell}\_{\text{inter}}+\underbrace{\mathrm{parallel}(c)\_t}\_{\text{intra}}
+$$
+
+```python
+def fpa_recurrent(Q, K, V, Ws, chunk=16):
+    axes = "abcdefgh"[:len(Ws)]
+    write = ",".join(f"t{a}" for a in axes) + ",tv->" + axes + "v"
+    read = ",".join(f"t{a}" for a in axes) + "," + axes + "v->tv"
+    S = np.zeros([W.shape[0] for W in Ws] + [V.shape[1]])
+    out = []
+    for c0 in range(0, len(Q), chunk):
+        Qc, Kc, Vc = Q[c0:c0 + chunk], K[c0:c0 + chunk], V[c0:c0 + chunk]
+        inter = np.einsum(read, *[Qc @ W.T for W in Ws], S)
+        intra = fpa_parallel(Qc, Kc, Vc, Ws, block=chunk)
+        out.append(inter + intra)
+        S += np.einsum(write, *[Kc @ W.T for W in Ws], Vc)
+    return np.concatenate(out), S.size
+
+out, state_size = fpa_recurrent(Q, K, V, Ws)
+assert np.allclose(out, reference)
+assert state_size == 3 * 5 * 2 * d
+```
+
+Hybrids still work [9].
+
+$$
+o=\mathrm{attn}\_{\mathrm{FPA}}(Q,K,V)+\mathrm{softmax}\_{\lvert i-j\rvert\lt w}(Q,K,V)
+$$
+
+```python
+def windowed_softmax(Q, K, V, w):
+    L, d = Q.shape
+    scores = np.where(window_mask(L, w), Q @ K.T / np.sqrt(d), -np.inf)
+    weights = np.exp(scores - scores.max(-1, keepdims=True))
+    return (weights / weights.sum(-1, keepdims=True)) @ V
+
+def hybrid(Q, K, V, Ws, w=16):
+    return fpa_recurrent(Q, K, V, Ws)[0] + windowed_softmax(Q, K, V, w)
+
+assert hybrid(Q, K, V, Ws).shape == V.shape
+```
+
+The closest relatives are either quadratic or fixed-width [10, 11, 12].
+
+$$
+\lbrace[10],[11],[12]\rbrace\subset\lbrace\mathrm{cost}\in\Theta(L^2)\rbrace\cup\lbrace D\ \text{fixed}\rbrace,
+\qquad
+\mathrm{FPA}\in\lbrace\mathrm{cost}\in O(L)\rbrace\cap\lbrace D\ \text{tunable}\rbrace
+$$
+
+Benchmarks are future work.
+
+```python
+def evaluate_on_sequence_modeling_tasks(model):
+    raise NotImplementedError
+```
 
 ---
-### Footnotes
-¹ Code at `github.com/anj1/fpa`.
 
+¹ Code: `github.com/anj1/fpa`.
 
 ## Notes
 
 ### TSPOW is a special case of FPA
 
-Below we show that the *truncated symmetric power* (TSPOW) feature map of [7] of degree 2 can be reproduced exactly by an FPA kernel with two branches ($n=2$) and multiple heads, each head using a pair of carefully chosen (fixed, non-trained) linear projections $W^{(1)},W^{(2)}$.
+Degree 2 needs one head per block.
 
-#### Degree‑2 TSPOW, block size $b=2$
-Let the input be
-$$x=[x_1,\dots,x_d]^{\top},\qquad d=mb\;(m=\lceil d/2\rceil).$$
-TSPOW keeps only the upper‑triangular monomials $x_i x_j$ with $i\le j$ and rescales mixed terms by $\sqrt{2}$:
-
-| Kept Term | TSPOW Coefficient |
-| :--- | :--- |
-| $\lceil i/2\rceil = \lceil j/2\rceil$ | 1 |
-| $\lceil i/2\rceil < \lceil j/2\rceil$ | $\sqrt{2}$ |
-| $\lceil i/2\rceil > \lceil j/2\rceil$ | discarded |
-
-**Head construction:**
-For head $h \in \{0, \dots, m-1\}$ define its *anchor block*
-$$S_h=\{2h+1, 2h+2\}.$$
-Then set two branch projections:
-* **Branch $W^{(1)}\_{h}$**: $2 \times d$ matrix that selects entries in $S_h$ (identity on those, zeros elsewhere).
-* **Branch $W^{(2)}\_{h}$**: $d \times d$ matrix that keeps entries with index $\ge 2h+1$; multiplies the ones outside $S_h$ by $\sqrt{2}$; zeros everything with index $<2h+1$.
-
-Formally, for column index $j$,
 $$
-W^{(2)}\_{h}[j,j]=
+S\_h=\lbrace hb+1,\dots,(h+1)b\rbrace,\qquad
+W^{(1)}\_h x=x\_{S\_h},\qquad
+W^{(2)}\_h x\_j=
 \begin{cases}
-1, & j\in S_h\\\\[2pt]
-\sqrt{2}, & j>2h+2\\\\[2pt]
-0, & j<2h+1.
+x\_j, & j\in S\_h\\\\
+\sqrt{2}\ x\_j, & j\gt(h+1)b\\\\
+0, & j\lt hb+1
 \end{cases}
 $$
-All off‑diagonal weights are 0, so each $W$ is just a diagonal mask.
 
-**What each head contributes:**
-For any two vectors $q,k$
-$$
-k_{\text{FPA},h}(q,k)=
-\bigl((W^{(1)}\_{h}q)^{\top}(W^{(1)}\_{h}k)\bigr)
-\bigl((W^{(2)}\_{h}q)^{\top}(W^{(2)}\_{h}k)\bigr)
-$$
-
-Expanding the dot‑products shows that each head emits exactly the monomials $x_i x_i$ and $x_i x_j\;(i<j)$ with $i\in S_h, j\ge i$. Because terms with $j<i$ are wiped out (their second factor is 0); and cross‑block terms get the desired $\sqrt{2}$ factor from $W^{(2)}\_{h}$. Summing all heads $h=0,\dots,m-1$ therefore enumerates every upper‑triangular pair once with the correct coefficient. That is, the $\text{TSPOW}\_{2 \times 2}$ feature map.
-
-#### General degree‑2 TSPOW, arbitrary block size $b$
-Let blocks be contiguous chunks of length $b$:
-$$S_h=\{hb+1,\dots,(h+1)b\},\qquad h=0,\dots,m-1,\;m=\lceil d/b\rceil.$$
-Define per‑head projections:
+The heads telescope to the full square.
 
 $$
-W^{(1)}\_{h}: x \mapsto x|_{S_h}, \qquad
-W^{(2)}\_{h}: x_j \mapsto
-\begin{cases}
-x_j,& j\in S_h,\\\\
-\sqrt{2}\,x_j,& j>(h+1)b,\\\\
-0,& j<(hb+1).
-\end{cases}
+a\_h=\sum\_{i\in S\_h}q\_ik\_i,\qquad
+\sum\_{h}\kappa\_h=\sum\_h a\_h\Big(a\_h+2\sum\_{h'\gt h}a\_{h'}\Big)=\Big(\sum\_h a\_h\Big)^{2}=(q^{\top}k)^{2}
 $$
-Again, head $h$ covers all pairs with (left) index in $S_h$ and right‑index $\ge$ that left index. The union over heads realizes the upper‑triangular mask of TSPOW.
 
-#### Sketch for higher‑degree TSPOW ($p>2$)
-$\textrm{TSPOW}\_p$ keeps monomials $x_{i_1}\dots x_{i_p}$ with a sorted index tuple $i_1\le\dots\le i_p$ and scales by $\sqrt{\text{mult}}$. We can extend the previous construction as follows. Use $n=p$ branches in FPA. Enumerate all non‑decreasing block‑index tuples $(h_1\le\dots\le h_p)$. For each tuple create one head. For branch $r$ in that head, $W^{(r)}$ selects the $b$ coordinates of block $S_{h_r}$. Coordinates whose block index is greater than $h_r$ are multiplied by $\sqrt{p!/\text{mult}}$ in exactly enough branches to reproduce the TSPOW scaling.
+```python
+def tspow2_heads(d, b):
+    heads = []
+    for h in range(-(-d // b)):
+        lo, hi = h * b, min((h + 1) * b, d)
+        W1 = np.eye(d)[lo:hi]
+        scale = np.where(np.arange(d) < hi, 1.0, np.sqrt(2))
+        W2 = (np.eye(d) * scale)[lo:]
+        heads.append([W1, W2])
+    return heads
 
-This construction produces every sorted index tuple once (no duplicates) and applies the right combinatorial scaling, while preserving the factorised (linear‑time) structure of FPA.
+for d, b in [(8, 2), (9, 2), (12, 4)]:
+    q, k = rng.normal(size=(2, d))
+    heads = tspow2_heads(d, b)
+    assert np.isclose(sum(fpa_kernel(q, k, Ws) for Ws in heads), (q @ k) ** 2)
+    assert sum(fpa_features(q, Ws).size for Ws in heads) < d * d
+```
 
-#### Remarks
-Viewing TSPOW via FPA clarifies that many "special" polynomial kernels are just different block masks and scalings; they can therefore inherit the same hardware paths and optimisation tricks as generic FPA.
+Degree $p$ needs one head per sorted block tuple.
 
-As stated before, however, this construction is only possible by choosing the projection matrices $W^{(i)}$ to have different shapes across different heads. In practice, this can complicate the implementation because different gpu threads will have to compute different branches, just as the implementation in [7] describes. There is no free lunch here; writing TSPOW in terms of FPA does not provide a free performant gpu implementation. Specialized code is still needed.
+$$
+\mathbf{h}=(h\_1\le\cdots\le h\_p),\qquad
+W^{(1)}\_{\mathbf{h}}=\sqrt{\binom{p}{c(\mathbf{h})}}\ I\_{S\_{h\_1},:},\qquad
+W^{(r)}\_{\mathbf{h}}=I\_{S\_{h\_r},:}\ \ (r\ge2)
+$$
+
+$$
+\sum\_{\mathbf{h}}\kappa\_{\mathbf{h}}=\sum\_{h\_1\le\cdots\le h\_p}\binom{p}{c(\mathbf{h})}\prod\_{r=1}^{p}a\_{h\_r}=\Big(\sum\_h a\_h\Big)^{p}=(q^{\top}k)^{p}
+$$
+
+```python
+def tspow_heads(d, b, p):
+    blocks = [np.arange(lo, min(lo + b, d)) for lo in range(0, d, b)]
+    heads = []
+    for tup in combinations_with_replacement(range(len(blocks)), p):
+        Ws = [np.eye(d)[blocks[h]] for h in tup]
+        Ws[0] = np.sqrt(multinomial(tup)) * Ws[0]
+        heads.append(Ws)
+    return heads
+
+for d, b, p in [(8, 2, 3), (9, 3, 3), (8, 4, 4)]:
+    q, k = rng.normal(size=(2, d))
+    heads = tspow_heads(d, b, p)
+    m = -(-d // b)
+    assert len(heads) == comb(m + p - 1, p)
+    assert np.isclose(sum(fpa_kernel(q, k, Ws) for Ws in heads), (q @ k) ** p)
+```
+
+Heads get ragged shapes, so kernels stay specialized [7].
+
+```python
+print([tuple(W.shape for W in Ws) for Ws in tspow2_heads(8, 2)])
+```
+
+```text
+[((2, 8), (8, 8)), ((2, 8), (6, 8)), ((2, 8), (4, 8)), ((2, 8), (2, 8))]
+```
 
 ---
+
 ## References
 
 [1] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. *Advances in neural information processing systems*, 30, 2017.
@@ -271,7 +681,7 @@ As stated before, however, this construction is only possible by choosing the pr
 
 [9] Simran Arora, Sabri Eyuboglu, Michael Zhang, Aman Timalsina, Silas Alberti, Dylan Zinsley, James Zou, Atri Rudra, and Christopher Ré. Simple linear attention language models balance the recall-throughput tradeoff. *arXiv preprint arXiv:2402.18668*, 2024.
 
-[10] Yao-Hung Hubert Tsai, Shaojie Bai, Makoto Yamada, Louis-Philippe Morency, and Ruslan Salakhutdinov. Transformer dissection: a unified understanding of transformer’s attention via the lens of kernel. *arXiv preprint arXiv:1908.11775*, 2019.
+[10] Yao-Hung Hubert Tsai, Shaojie Bai, Makoto Yamada, Louis-Philippe Morency, and Ruslan Salakhutdinov. Transformer dissection: a unified understanding of transformer's attention via the lens of kernel. *arXiv preprint arXiv:1908.11775*, 2019.
 
 [11] Hongyang Gao, Zhengyang Wang, and Shuiwang Ji. Kronecker attention networks. In *Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining*, pages 229–237, 2020.
 

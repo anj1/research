@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bubble · A Nejati</title>
+  <meta name="description" content="Short pieces by Alireza Nejati.">
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="home">
+  <main id="stage" aria-label="Bubble">
+    <canvas id="field" aria-hidden="true"></canvas>
+    <canvas id="over" aria-hidden="true"></canvas>
+    <svg id="links" role="navigation" aria-label="Pages"></svg>
+    <div id="labels" aria-hidden="true"></div>
+  </main>
+
+  <nav id="directory" aria-label="Bubble">
+    <h1>Bubble</h1>
+    <!-- articles -->
+    <a href="../" data-size="0.8">Research blog</a>
+  </nav>
+
+  <button hidden id="panel-toggle" aria-expanded="false" aria-controls="panel" title="Foam settings" aria-label="Bubble settings">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <circle cx="9" cy="10" r="5.5" /><circle cx="16.5" cy="15" r="4" /><circle cx="16" cy="6" r="2.5" />
+    </svg>
+    <span>Bubble</span>
+  </button>
+
+  <aside id="panel" hidden>
+    <section>
+      <label class="row"><span>Pattern</span>
+        <select id="pattern"></select>
+      </label>
+      <p id="blurb" class="blurb"></p>
+      <p class="blurb">Click or tap to pop some bubbles. A crosshair marks the ones you can pop. Replay picks a fresh set.</p>
+    </section>
+
+    <section>
+      <h2>Seeds</h2>
+      <label class="row"><span>Cells</span><input id="n" type="range" min="20" max="400" step="5" /><output id="n-v"></output></label>
+      <label class="row"><span>Polydispersity</span><input id="poly" type="range" min="0" max="1" step="0.05" /><output id="poly-v"></output></label>
+      <label class="row"><span>Lloyd steps</span><input id="lloyd" type="range" min="0" max="10" step="1" /><output id="lloyd-v"></output></label>
+      <div class="buttons"><button id="new-dots">New seeds</button></div>
+    </section>
+
+    <section>
+      <h2>Pressures</h2>
+      <label class="row"><span>Model</span>
+        <select id="model">
+          <option value="random">random</option>
+          <option value="laplace">Laplace (small = high)</option>
+          <option value="vonneumann">von Neumann (few sides = high)</option>
+        </select>
+      </label>
+      <label class="row"><span>Strength</span><input id="strength" type="range" min="0" max="2" step="0.05" /><output id="strength-v"></output></label>
+      <label class="row check"><input id="relax" type="checkbox" /><span>Relax to equilibrium</span></label>
+      <div class="buttons"><button id="new-p">New pressures</button><button id="replay">Replay</button></div>
+    </section>
+
+    <section>
+      <h2>Look</h2>
+      <label class="row"><span>Film width</span><input id="w" type="range" min="1" max="20" step="0.5" /><output id="w-v"></output></label>
+      <label class="row"><span>Wetness</span><input id="wet" type="range" min="0.5" max="10" step="0.5" /><output id="wet-v"></output></label>
+      <label class="row" title="How long a hovered cell takes to inflate or deflate (0 = instantly)"><span>Hover ease (ms)</span><input id="ease" type="range" min="0" max="2000" step="50" /><output id="ease-v"></output></label>
+      <label class="row"><span>Colour</span>
+        <select id="tint">
+          <option value="none">none</option>
+          <option value="pressure">by pressure</option>
+          <option value="sides">by number of sides</option>
+        </select>
+      </label>
+      <label class="row check"><input id="arcs" type="checkbox" /><span>Show arcs</span></label>
+      <label class="row check"><input id="vor" type="checkbox" /><span>Show starting (power) diagram</span></label>
+    </section>
+
+    <section>
+      <h2>State</h2>
+      <dl class="stats">
+        <dt>Cells</dt><dd id="st-cells"></dd>
+        <dt>Vertices / films</dt><dd id="st-ve"></dd>
+        <dt>Mean |angle − 120°|</dt><dd id="st-angle"></dd>
+        <dt>Iterations / T1</dt><dd id="st-iter"></dd>
+        <dt>Max area error</dt><dd id="st-area"></dd>
+        <dt>Render</dt><dd id="st-ms"></dd>
+      </dl>
+      <p id="status" class="status"></p>
+      <h2>Sides per cell</h2>
+      <div id="hist"></div>
+    </section>
+  </aside>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

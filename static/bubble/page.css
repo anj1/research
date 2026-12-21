@@ -1,0 +1,52 @@
+:root {
+  --navy: #10375d;
+  --teal: #05647a;
+  --aqua: #6db8bb;
+  --cream: #e0e2d5;
+  --sage: #869684;
+  --ink: var(--navy);
+  --muted: #4f6a72;
+  --paper: var(--cream);
+  --accent: var(--teal);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  line-height: 1.5;
+}
+
+body.page main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 9vh, 6rem) 1.5rem 4rem;
+}
+
+body.page h1 {
+  font-size: clamp(2rem, 5vw, 3.2rem);
+  line-height: 1.1;
+  margin: 1.2rem 0 1.5rem;
+  text-wrap: balance;
+}
+
+article { font-size: 1.25rem; line-height: 1.6; }
+article header { margin-bottom: 2.5rem; }
+article header h1 { margin-bottom: .75rem; }
+time { color: var(--muted); font: .9rem var(--sans); }
+footer { margin-top: 2.5rem; }
+
+a { color: inherit; }
+a.back {
+  font-family: var(--sans);
+  font-size: 0.9rem;
+  text-decoration: none;
+  color: var(--muted);
+}
+a.back:hover, a.back:focus-visible { color: var(--accent); }

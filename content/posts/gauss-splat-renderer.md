@@ -2,6 +2,8 @@
 title = 'Hacking Together the Fastest WebGL2 Gaussian Splat Renderer'
 date = 2025-09-07T01:38:00-00:00
 author = "A Nejati"
+edited = 2026-12-20
+description = "Sorting and rendering millions of Gaussian splats on the GPU using WebGL2."
 draft = false
 math = true
 +++
@@ -10,14 +12,14 @@ math = true
 
 The official paper used a CUDA-based renderer, which is fast, which can't (easily) run across different devices. I wanted to build something that achieve real-time performance on basically any machine with a modern browser. That meant figuring out how to do the heaviest part (the sorting) entirely on the GPU using web-standard APIs.
 
-So a while ago, [I built a WebGL2 renderer](https://github.com/PanverseRobotics/portality-web-viewer) that does exactly that. The core idea is to perform the entire per-frame sort on the GPU. This involves sorting millions of splats, so a fast algorithm is necessary. I'm using a bitonic sorting network implemented in fragment shaders. You can try the final renderer your browser [here!](https://anj1.github.io/research/splat-viewer/?camera=-1.4896482414801953%2C3.390495575032005%2C-0.7877998849693162&lookAt=-0.39199591430028635%2C1.6863556266639323%2C1.3527185719665666&up=-0.02041277475655079%2C-0.7872545123100281%2C-0.6162927746772766&download=true&url=https://anj1-splats.s3.us-east-1.amazonaws.com/nike.splat) (move mouse around to rotate and interact)
+So a while ago, [I built a WebGL2 renderer](https://github.com/PanverseRobotics/portality-web-viewer) that does exactly that. The core idea is to perform the entire per-frame sort on the GPU. This involves sorting millions of splats, so a fast algorithm is necessary. I'm using a bitonic sorting network implemented in fragment shaders. You can try the final renderer your browser [here!](../../splat-viewer/?camera=-1.4896482414801953%2C3.390495575032005%2C-0.7877998849693162&lookAt=-0.39199591430028635%2C1.6863556266639323%2C1.3527185719665666&up=-0.02041277475655079%2C-0.7872545123100281%2C-0.6162927746772766&download=true&url=https://anj1-splats.s3.us-east-1.amazonaws.com/nike.splat) (move mouse around to rotate and interact)
 
-Here’s the breakdown of the tech stack and the main tricks I used:
+Here’s the breakdown of the tech stack and some of the tricks I used.
 
-1.  **The Platform:** Why WebGL2 was the right tool for the job over WebGPU or WebGL1.
-2.  **The Geometry:** Ditching complex geometry and treating each splat as a single vertex to abuse the GPU's rasterizer.
-3.  **The Sort:** A deep dive into the bitonic sort implementation which is the heart of the renderer.
-4.  **The Hacks:** Using WebGL2 features like Multiple Render Targets to efficiently shuffle data around.
+1.  Platform: The choice of WebGL2 which turned out to be the right tool over say WebGL1.
+2.  Geometry: How we can actually make the rasterizer think each splat is just a single vertex, optimizing geometry pipeline transformations.
+3.  Sorting: I'll dive deep into the bitonic sort implementation which is the heart of the renderer.
+4.  Hacks: We needed to 'cleverly' use WebGL2 features to efficiently shuffle data around, for example Multiple Render Targets.
 
 Let's get into the platform choice first.
 
@@ -33,92 +35,64 @@ So, WebGL2 was a good middle ground choice. As of when I was writing the library
 
 WebGL has certain safeguards preventing running arbitrary code, so to do general comptuation you need to dump all your data into textures and then run fragment shaders to process it, rendering the output to another texture.
 
-WebGL1 makes this painful because it mostly just supports 8-bit-per-channel textures (like `RGBA8`). To store a 32-bit float, you have to manually encode it into a single pixel (as a 32 bit float) then decode it back in the shader. This is unnecessarily slow.
+WebGL1 makes this painful because it mostly just supports 8-bit-per-channel textures (like `RGBA8`). To store a 32-bit float, you have to manually encode it into a single pixel (as a 32 bit float) then decode it back in the shader. This is unnecessarily slow. It would be better if we could natively support floats. WebGL2 fixes this with native support for better texture formats.
 
-WebGL2 fixes this with native support for better texture formats:
+* [Float Textures](https://webgl2fundamentals.org/webgl/lessons/webgl-data-textures.html): Interestingly, WebGL2 supports textures RGBA textures with fully 32-bit float channels, as `R32F`, `RGBA32F`. I use these to store all the splat data: positions, colors, and also covariance matrices.
 
-* **Float Textures:** You can just create a texture with 32-bit float channels (`R32F`, `RGBA32F`). This is essential. I use these to store all the splat data: positions, colors, covariance matrices.
-* **Integer Textures:** Just as important is support for 32-bit unsigned integer textures (`R32UI`, `RG32UI`). A sorting algorithm is all about shuffling indices. My sorting kernels use `usampler2D` to read these index maps directly.
+* Integer Textures: We also need to support integer indices for the shuffling operation. Ideally we want native integer support. As with floats, WebGL2 supports 32-bit unsigned integer textures: `R32UI`, `RG32UI`. My sorting kernels use `usampler2D` to read these index maps directly.
 
 ### GLSL 3.00 ES
 
-With WebGL2 you also get support for GLSL 3.00 ES shader language, which adds some important features for compute:
+With WebGL2 you also get support for GLSL 3.00 ES shader language features:
 
-* **`texelFetch`:** This function lets you read from a texture using integer coordinates (e.g., `texelFetch(myTexture, ivec2(10, 5), 0)`). This is how you do array-style lookups. In contrast, the old `texture2D` function uses normalized `[0, 1]` coordinates and is subject to filtering, which you absolutely do not want when manipulating raw data.
-* **Bitwise Operators:** My bitonic sort implementation is built on bitwise operations (`^` for XOR, `&` for AND). You can see it in the kernel code: `uint l = idx ^ uStepj;`. This is a core part of the sorting logic. These operators are native in GLSL 3.00 ES, making the implementation clean and fast.
-* **Multiple Render Targets (MRTs):** This is the killer feature for efficiency. MRTs let you write to multiple textures in a single shader pass. Once I've sorted the splats and have a texture full of the new sorted indices, I use MRTs to reorder all the splat attribute textures (positions, colors, etc.) in one go. We'll explore in detail later.
+* `texelFetch`: This function lets you read from a texture using integer coordinates (e.g., `texelFetch(myTexture, ivec2(10, 5), 0)`). This is how you do array-style lookups. In contrast, the old `texture2D` function uses normalized `[0, 1]` coordinates, which makes raw data manipulation awkward. To make things worse, it is subject to filtering (like bilinear filtering) which can mess up integer values.
+* Bitwise Operators: My bitonic sort implementation is built on bitwise operations (`^` for XOR, `&` for AND). You can see it in the kernel code: `uint l = idx ^ uStepj;`. This is a core part of the sorting logic. These operators are native in GLSL 3.00 ES.
+* Multiple Render Targets (MRTs): As I mentioned before, efficiency relies on this feature. To make things fast we want to write to as many textures as possible in a single shader pass. MRTs make this possible. After sorting, we use MRTs to reorder all the splat attribute textures (which contain positions, colors, etc.) in one go. We'll explore in detail later.
 
-Basically, WebGL2 gave me a stable, cross-browser platform with just enough raw power to implement a complex, high-performance sorting algorithm. It let me treat the GPU like the massively parallel data processor it is.
+GPUs can offer a lot of power if harnessed correctly, and most users (even mobile users!) will have one, so it makes sense to use them efficiently. I wasn't initially sure if this was truly possible with WebGL2 (or WebGPU would be needed) but it turns out it is.
 
-## The Geometry Hack: One Point, One Splat
+## Geometry
 
-So we've established that all our splat data, which is position, rotation (as a quaternion or covariance matrix), scale, color, and opacity, lives in textures on the GPU. How do we tell the GPU to draw them?
+So we've established that all our splat data, which is position, rotation (as a quaternion or covariance matrix), scale, color, and opacity, lives in textures on the GPU. The next step is to tell the GPU how to draw them.
 
-The naive approach might be to create a quad (two triangles, 4-6 vertices) for every single splat. For a few thousand objects, that's fine. For millions of splats, it's less ideal. Pushing 4 million vertices through the pipeline just to draw 1 million splats is pretty hard on the gpu.
+For the first approach I tried using quads (two triangles) for every single splat. This worked ok initially but it started to choke after a few thousand splats. I wanted to target at least a million splats for a typical scene on reasonable hardware. This would mean pushing 4 million vertices through the pipeline. It would be better if we could push just 1 million, one for each splat.
 
-The solution is to slightly abuse the **`gl.POINTS`** primitive type. Instead of sending triangles or lines, we just send a giant list of single vertices. Each vertex represents the 3D center of a Gaussian splat. For a scene with 2 million splats, we create a vertex buffer with exactly 2 million positions, not 8 million.
+The solution is to slightly abuse the **`gl.POINTS`** primitive type. Instead of sending triangles or lines, we just send a giant list of single vertices. Each vertex represents the 3D center of a Gaussian splat. For a scene with 1 million splats, we create a vertex buffer with exactly 1 million positions, and not 4 million.
 
-Now you might say: A point is just a point. A single pixel. You're right. We need to expand it into a 2D shape that covers the splat's projected area on the screen.
+But wait, you say. A point is just a point. A single pixel. Well, in WebGL, that's not exactly true! WebGL decouples a *screen* pixel from a *graphics* pixel. A graphics pixel can be large, arbitrarily large actually. We can abuse this to cover the splat's projected area on the screen. These are called "point sprites" and we can get the job done using only a vertex and fragment shader.
 
-In native OpenGL or DirectX, you'd typically solve this with a geometry shader. A geometry shader can take a primitive like a point and programmatically output more complex geometry, like a quad, on the fly. Unfortunately, **WebGL2 does not have geometry shaders.** So we need to find some other way to do this.
+In the vertex shader, we do the standard 3D projection to get the splat's center position on the screen. But in addition: Based on the splat's 3D covariance and its distance from the camera, we calculate how big it *should* appear on the screen in pixels. We then write this pixel size to a "built-in" variable `gl_PointSize`. Then when the GPU's rasterizer sees `gl_PointSize`, it creates a screen-aligned square of fragments, with a width and height equal to `gl_PointSize`. So, we've effectively expanded our point into a quad without a geometry shader.
 
-Here's the hack. We can use a feature called "point sprites" to get the job done using only a vertex and fragment shader.
+Now, the fragment shader runs for every fragment (pixel) inside that square. How do we know which part of the splat we're drawing? For this the GPU gives us another variable: `gl_PointCoord`. This is a `vec2` that gives us the local coordinate within the point sprite, ranging from `(0,0)` at the top-left to `(1,1)` at the bottom-right.
 
-1.  **The Vertex Shader:** In the vertex shader, we do the standard 3D projection to get the splat's center position on the screen. But we also do some extra math. Based on the splat's 3D covariance and its distance from the camera, we calculate how big it *should* appear on the screen in pixels. We then write this pixel size to a special built-in variable: **`gl_PointSize`**.
+From the fragment shader's perspective, the square point is really just the same as a quad that always faces the screen. You can actually use much of the same code! We just calculate the 2D Gaussian function based on the coordinate (taking into account rotation and such). We also use `discard` to throw away fragments outside the ellipse.
 
-2.  **The Rasterizer:** When the GPU's rasterizer sees `gl_PointSize`, it doesn't just draw a single pixel. It creates a screen-aligned square of fragments centered on the vertex's projected position, with a width and height equal to `gl_PointSize`. So, we've effectively expanded our point into a quad without a geometry shader.
+This pipeline that we just described uses a vertex shader then a fragment shader. It provides us with some useful properties. Sending a single vertex per splat is much more efficient. We need to be able to produce a custom shape and color, and we can do this in the fragment shader. The fragment shader gets the various splat attributes from the vertex shader as varyings. These are textures, which we look up using `gl_VertexID`.
 
-3.  **The Fragment Shader:** Now, for every fragment (pixel) inside that square, the fragment shader runs. How do we know which part of the splat we're drawing? The GPU gives us another variable: **`gl_PointCoord`**. This is a `vec2` that gives us the local coordinate within the point sprite, ranging from `(0,0)` at the top-left to `(1,1)` at the bottom-right.
+This setup is the basic way the renderer works. There's a big issue here though which drives most of the design (and most of the inefficiency especially if implemented incorrectly): Splats are transparent, **so if they're not drawn back-to-front, it looks incorrect**. Unfortunately there's no way around this. With opaque polygons you can do a bunch of tricks to avoid this. Not splats. In the next section I'll describe how we can efficiently sort millions of splats per frame.
 
-Using `gl_PointCoord`, we can treat our square point sprite just like a regular quad. We can calculate the 2D Gaussian function based on the coordinate. This lets us shape the splat into an ellipse and give it that soft, fuzzy look. We can also use `discard` to throw away any fragments that fall outside the ellipse, so we're not just drawing a bunch of colored squares.
+## Full-Scene GPU Bitonic Sort
 
-This vertex-to-fragment-shader pipeline achieves what we need. We get the memory efficiency of sending just one vertex per splat, and we get the flexibility to shape and color it correctly in the fragment shader. All our splat attributes (read from textures using the vertex's ID, `gl_VertexID`) are simply passed from the vertex shader to the fragment shader as `varying`s.
+When I was writing my renderer, most other web renderers sorted the splats on the CPU. Even with an optimized `Array.prototype.sort()`, this is quite slow. A major problem is data transfer: the depth values are on the GPU, so they have to be read back to the CPU, sorted, and then sent back to the GPU. This can stall the pipeline and especially for millions of values it's slow.
 
-This setup is the basic way the renderer works. But there's another issue: splats are transparent. To look right, they *must* be rendered in the correct back-to-front order. And for that, we need to sort them. Every. Single. Frame. And sorting is expensive.
+The original gaussian splatting code sorted on the GPU. It used custom CUDA functions, and we can't use those in WebGL2.
 
-## The Main Event: Full-Scene GPU Bitonic Sort
+Normal sorting algorithms like quicksort or mergesort dont really work well on the GPU. They use recursion and they branch depending on the data. This type of pattern doesn't translate well to GPUs. I decided to use bitonic sort. Its a sorting *network*; it does a fixed set of comparisons which don't depend on the input data. I don't want to go over the full algorithm here, there's already excellent writeups [elsewhere](https://dl.acm.org/doi/10.5555/1882792.1882841). But in brief, it alternates comparisons and swaps. Conditional swaps dont' require branching and are "cheap" to do on the GPU.
 
-When I was writing my renderer, most other web renderers sorted the splats on the CPU. But even a highly optimized `Array.prototype.sort()` would kill performance. The round trip of pulling millions of depth values from the GPU, sorting on the CPU, and pushing the results back is a massive bottleneck that would destroy our frame rate.The original gauss splat code sorted on the GPU, but it used custom CUDA functions which we don't have access to. The big challenge is sorting on the gpu using webgl2.
+Bitonic sort actually has worse time complexity on a serial machine ($O(n \log^2 n)$). Compare this to $O(n \log n)$ for Mergesort (or the average time of quicksort), but since we're doing it on a parallel machine, it takes less time overall.
 
-Standard sorting algorithms like Quicksort or Mergesort aren't a great fit for GPUs. They rely on recursion and data-dependent branching, which is not a good fit for the GPU's architecture. GPUs want all their cores to be doing the same thing at a time. This is where **Bitonic Sort** comes in. It’s what's known as a "sorting network." This means the entire sequence of comparisons and swaps is fixed and data-independent. It doesn't matter if the data is already sorted, reversed, or random; the exact same set of operations will be performed. This predictable, branch-free nature makes it a perfect match for the GPU. 
-
-Its time complexity on a serial machine is $O(n \log^2 n)$, which is worse than the $O(n \log n)$ of Mergesort, but that doesn't matter. Because every comparison in a given stage can be run in parallel, its performance on the GPU is quite good. In the next section I'll go into some technical detail on how it works.
-
-### The Bitonic Kernel
-
-The implementation lives in a fragment shader, our "sorting kernel." The core idea is to treat our giant 1D list of splats as a 2D texture. The JS code on the CPU acts as a simple driver, running a loop that executes the sort stages in order.
-
-For each stage, we run our sorting kernel. The kernel's job is simple:
-
-1.  Each pixel in our texture represents one splat.
-2.  The JS driver passes two uniforms, `uStepj` and `uStepk`, which define the current stage of the sort. These values determine how "far away" each element's comparison partner is.
-3.  Inside the shader, each pixel uses its coordinate (`gl_FragCoord`) and the uniforms to calculate the coordinate of the other splat it needs to compare itself against. This is done with simple bitwise logic: `lx = idxx ^ uStepjx`.
-4.  It fetches its own value and its partner's value from an input texture.
-5.  It compares them.
-6.  Based on the comparison, it writes the correct value (either its own or its partner's, depending on whether it should keep the smaller or larger one) to an **output texture**.
+The bitonic kernel is implemented as a fragment shader that loads the entire 1D list of splats as a "2D" texture, does one sorting step, then writes the results back. Doing a pre-determined set of sorting steps sorts the entire list. As far as I'm aware, there's no open source implementation of bitonic sort on WebGL2, so mine is the first.
 
 ### Ping-Ponging Textures
 
-You can't read from and write to the same texture in a single draw call. So, we use a "ping-pong" or "double-buffering" technique. We have two identical textures, let's call them `A` and `B`.
+One subtlety here is that you can't read from and write to the same texture in a single draw call. We use a technique called "ping-ponging" or "double-buffering", which swaps between two textures, `A` and `B`.
 
-* **Pass 1:** We read from `A`, run the compare-and-swap logic, and write the results to `B`.
-* **Pass 2:** We read from `B`, run the next stage of logic, and write the results back to `A`.
+1. Read from `A`, run the compare-and-swap logic, and write the results to `B`.
+2. Read from `B`, run the next stage of logic, and write the results back to `A`.
 
-We continue this, swapping which texture is the source and which is the destination, for all $O(\log^2 n)$ stages of the sort. My code manages this by having an array of two kernels (`pipeline.bitKer`) and alternating between them.
+This is what the `pipeline.bitKer`) part is doing in my  code.
 
-### Sorting Keys, Not Payloads
-
-It would be incredibly inefficient to swap all the splat data (position, color, covariance) around for every single comparison step. The bandwidth costs would be huge.
-
-Instead, we use a key-value approach. At the start of the frame, I create a temporary `RG32UI` texture. For each splat, I store two things:
-
-* **R Channel (Key):** The depth of the splat (its distance to the camera, packed into a 32-bit float and reinterpreted as an integer for sorting).
-* **G Channel (Index):** The splat's original index (from 0 to N-1).
-
-The bitonic sort kernel operates *only* on this lightweight texture, sorting the `(depth, index)` pairs based on the `depth` key.
-
-The final output of this entire multi-pass sorting process isn't a texture with re-arranged splat data. It's a texture containing all the original indices, but now in the correct back-to-front order. This sorted index map is the critical piece of information we need for the final rendering pass. Now we just have to use it.
-
+<!--
 ## The Final Trick: Permuting Data with MRTs
 
 So, we've got our sorted index map. It's a texture where each pixel tells us the original index of the splat that *should* be drawn at this position in the sorted sequence. For example, the pixel at `(0,0)` might contain the index `1,234,567`, meaning the splat that was originally at index 1,234,567 is the furthest from the camera and should be drawn first.
@@ -151,14 +125,19 @@ I created a single permutation kernel (`createTexturePermuteKernel` in the code)
 4.  Finally, it writes the position data to the first output texture, the color data to the second, the covariance to the third, and so on.
 
 By using MRTs, we re-order all of our splat data in a single, efficient pass.
+-->
 
 ### The Full Pipeline
 
-So, to recap, the entire process for rendering a single frame looks like this:
+Putting this all together, we have:
 
-1.  **Depth Pass:** A quick pass to calculate the camera-space depth for every splat and store it in a texture.
-2.  **Sort Pass:** Execute the bitonic sort network. This is a series of "ping-pong" draw calls that operate on a lightweight `(depth, index)` texture, producing our final sorted index map.
-3.  **Permute Pass:** A single draw call using our MRT kernel to generate a new, fully-sorted set of splat attribute textures.
-4.  **Render Pass:** The final draw call. We draw our `gl.POINTS` and the shaders read linearly from the sorted textures. No indirection, no complexity, just raw speed.
+1. The Depth Pass: Calculate the camera-space depth for every splat. This is fast (O(n)). This is stored in a texture.
+2.  Sort: This is the most expensive pass. We execute the bitonic sort.
+3.  Permute: Once we know the correct order, a single draw call using the MRT kernel generates a new, fully-sorted set of splat attribute textures.
+4.  Render Pass: This is where the fun stuff happens. We draw our `gl.POINTS` and the shaders read linearly from the sorted textures. No permutation or out-of-order reading happens here, so it's very fast.
 
-This combination of a GPU-native sorting network and an efficient MRT-based permutation pass is the engine that drives the renderer. By understanding the hardware and leveraging the right WebGL2 features, we can build a system that sorts and renders millions of primitives in real-time, right in your browser.
+Essentially, this combination of a GPU-native sorting network and an efficient MRT-based permutation pass is what drives the renderer.
+
+There's a lot of little optimizations I didn't talk about here, for example you don't necessarily have to do the sort every frame, especially if the camera isn't moving or only moving very slowly. You can sort adaptively, only sorting fully every n frames, and either not sorting or doing partial sorts every frame. There's a small number of artifacts but they're usually not noticeable.
+
+By tweaking and tuning various things, I was able to get real time performance for millions of splats! This even surprised me a bit, as I wasn't sure this was possible before doing it.

@@ -1,27 +1,37 @@
-Research blog. Built with Hugo.
+# A Nejati’s blog
 
-What the repo expects:
-- Theme: `typo` from [`.gitmodules`](/home/alireza/prj/research/.gitmodules)
-- Viewer assets: `static/splat-viewer` from [`.gitmodules`](/home/alireza/prj/research/.gitmodules)
-- Build target: Hugo `extended` `0.148.x`, per [`.github/workflows/deploy.yml`](/home/alireza/prj/research/.github/workflows/deploy.yml)
-- Site config: [`hugo.toml`](/home/alireza/prj/research/hugo.toml)
+The source is Markdown in `content/`. A small Node.js script builds static HTML in `public/`, including the interactive bubble site.
 
-Build and run locally:
+## Preview locally
 
-```bash
-git submodule update --init --recursive
-hugo version   # should be an extended build, ideally 0.148.x or newer
-hugo server
+Use Node.js 22 and npm. Run these commands in the repository root.
+
+```sh
+git submodule update --init static/splat-viewer
+npm ci
+npm run build
+python3 -m http.server 8000 --directory public
 ```
 
-If you want to match CI more closely:
+Open [the homepage](http://localhost:8000/) or [bubble](http://localhost:8000/bubble/). Run `npm run build` again after editing. The build replaces `public/` each time. The submodule supplies the Gaussian splat demo.
 
-```bash
-HUGO_ENV=production hugo --gc --minify
-hugo server -D
+## Write a post
+
+Add a Markdown file to `content/posts/` for a research article or `content/bubble/` for a short piece. The filename becomes the URL slug. For a post with images, use a directory such as `content/posts/my-article/` containing `index.md` and an `img/` folder. Use relative image paths such as `![Description](img/photo.jpg)`.
+
+Start each post with TOML front matter.
+
+```toml
++++
+title = "My article"
+date = 2026-12-20
++++
 ```
 
-Notes:
-- The `public/` directory is the generated output.
-- In this checkout, the submodule directories exist but are empty, so `git submodule update --init --recursive` is the first required step.
-- If you do not have Hugo installed, install the `extended` flavor. The site/workflow is built around that variant.
+- Keep the original `date` and add `edited = 2026-12-20` with the revision date when updating a post.
+- Set `math = true` for inline `$...$` and display `$$...$$` math. KaTeX renders the equations during the build.
+- Set `draft = true` to skip a post. Optional fields include `author` and `description`.
+
+The build generates the research lists, navigation, RSS feeds, and bubble links from these files. The homepage introduction lives in `content/index.md`. Edit `templates/bubble.html` for the foam controls and `static/bubble/` for the simulation and styling.
+
+GitHub Pages builds and deploys `public/` on pushes to `main`. The canonical, feed, and sharing URLs use the site address in `build.js`.
