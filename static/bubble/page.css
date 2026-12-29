@@ -23,13 +23,13 @@ body {
   line-height: 1.5;
 }
 
-body.page main {
+body.page main, #reader .sheet {
   max-width: 40rem;
   margin: 0 auto;
   padding: clamp(2rem, 9vh, 6rem) 1.5rem 4rem;
 }
 
-body.page h1 {
+body.page h1, #reader h1 {
   font-size: clamp(2rem, 5vw, 3.2rem);
   line-height: 1.1;
   margin: 1.2rem 0 1.5rem;
@@ -50,3 +50,26 @@ a.back {
   color: var(--muted);
 }
 a.back:hover, a.back:focus-visible { color: var(--accent); }
+
+article h2 {
+  font-size: 1.6rem;
+  line-height: 1.2;
+  margin: 2.75rem 0 1rem;
+  text-wrap: balance;
+}
+article img {
+  display: block;
+  max-width: min(100%, 20rem);
+  height: auto;
+  margin: 0 auto;
+}
+.math .katex { font-size: 1.1em; }
+.permalink {
+  color: var(--muted);
+  font: 0.8em var(--sans);
+  text-decoration: none;
+  opacity: 0;
+}
+h2:hover .permalink, .permalink:focus-visible { opacity: 1; }
+/* In the reader a fragment link fires popstate, which closes the article. */
+#reader .permalink { display: none; }

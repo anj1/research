@@ -27,6 +27,9 @@ body.home { overflow: hidden; height: 100vh; height: 100dvh; background: var(--n
 .bubble:focus { outline: none; }   /* focus shows as the cell growing and its title glowing */
 
 #labels { position: absolute; inset: 0; pointer-events: none; }
+#labels { transition: opacity 0.3s ease-out; }
+#stage.opening #labels { opacity: 0; transition-duration: 0.15s; }
+#stage.opening #links { pointer-events: none; }
 
 .bubble-label {
   position: absolute;
@@ -131,3 +134,26 @@ select, #panel button {
 }
 #directory a { display: block; margin: 1rem auto; font-size: 1.25rem; }
 .bubble:focus-visible path { stroke: var(--teal); stroke-width: 4px; }
+
+/* ---------------------------------------------------------------- an opened bubble */
+
+/* The background is set from the bubble colour in main.js, so the sheet takes over seamlessly. */
+#reader {
+  position: fixed; inset: 0;
+  z-index: 5;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transition: opacity 0.3s ease-in;
+}
+#reader[hidden] { display: none; }
+#reader:focus { outline: none; }
+#reader.leaving { opacity: 0; pointer-events: none; }
+#reader .sheet {
+  opacity: 0;
+  transform: translateY(0.75rem);
+  transition: opacity 0.4s ease-out, transform 0.4s ease-out;
+}
+#reader.shown .sheet { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  #reader, #reader .sheet { transition: none; }
+}
